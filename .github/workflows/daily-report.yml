@@ -1,0 +1,55 @@
+name: Daily Report
+
+# Every day at 07:03 UTC (09:03 SAST): downloads since yesterday, the public repo's new issues and comments,
+# phone and desktop users from GoatCounter, site health -> Discord.
+# Secrets (Settings -> Secrets and variables -> Actions): DISCORD_WEBHOOK_URL, GOATCOUNTER_TOKEN (read statistics only).
+on:
+  schedule:
+    - cron: '3 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-report
+  cancel-in-progress: false
+
+jobs:
+  dispatch-report:
+    name: Dispatch Daily Report to Discord
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # yesterday's download totals, so the report can say how many came since (no secrets in it)
+      - name: Restore the last report's totals
+        uses: actions/cache/restore@v4
+        with:
+          path: .report-state
+          key: daily-report-state-${{ github.run_id }}
+          restore-keys: daily-report-state-
+
+      - name: Run daily report
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          GOATCOUNTER_TOKEN: ${{ secrets.GOATCOUNTER_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python tools/weekly_stats_report.py --daily --state .report-state/daily.json
+
+      - name: Save today's totals
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .report-state
+          key: daily-report-state-${{ github.run_id }}
