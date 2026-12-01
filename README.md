@@ -1,4 +1,4 @@
-# Kalamo Bhala - v0.85
+# Kalamo Bhala - v1.12.26
 
 **A free writing app for long-form work** (novels, books, reports, articles) that runs on your own computer (Windows, Mac or Linux) and opens in your web browser. Your writing is kept as ordinary Markdown files in a folder you choose, so it is never locked in. AI help (continue, revise, chat, summaries, pictures, voice, a chapter-by-chapter workflow) works with your own API key, including free models.
 
@@ -25,15 +25,15 @@ You don't need to know anything about GitHub. This page is just where Kalamo is 
 
 ### Windows 10 or 11
 
-**Step 1. Download.** Click this link: **[⬇ Download Kalamo Bhala for Windows](../../releases/latest/download/Kalamo-Bhala-Windows.zip)** (about 16 MB). Your browser saves the file in your **Downloads** folder.
+**Step 1. Download.** Click this link: **[⬇ Download Kalamo Bhala for Windows](../../releases/latest/download/Kalamo-Bhala-Windows.zip)** (about 37 MB). Your browser saves the file in your **Downloads** folder.
 
-**Step 2. Find the file.** Open **File Explorer** (the yellow folder on the taskbar) and click **Downloads** on the left. The file is called `Kalamo-Bhala-Windows.zip` (or `Kalamo-Bhala-0.85-Windows.zip`). (In Chrome or Edge you can also click the download arrow at the top right and then the folder icon.)
+**Step 2. Find the file.** Open **File Explorer** (the yellow folder on the taskbar) and click **Downloads** on the left. The file is called `Kalamo-Bhala-Windows.zip` (or `Kalamo-Bhala-1.12.26-Windows.zip`). (In Chrome or Edge you can also click the download arrow at the top right and then the folder icon.)
 
 **Step 3. Unblock the ZIP before unpacking (recommended on Windows 11).** Right-click the ZIP file → **Properties** → at the bottom next to *Security*, tick **Unblock** → click **OK**. *(Windows marks downloaded ZIP files as coming from the internet; unblocking first clears that tag from the files inside.)*
 
 ![Right-click the ZIP and choose Properties](images/24-zip-properties.png) ![Tick Unblock in Properties and click OK](images/25-zip-unblock.png)
 
-**Step 4. Unpack it.** Right-click the ZIP → **Extract All…** → **Browse…** and choose your **Documents** folder → **Extract**. Windows makes a folder called `Kalamo Bhala 0.85` and opens it. Don't start Kalamo from inside the ZIP without unpacking it: it will not work properly.
+**Step 4. Unpack it.** Right-click the ZIP → **Extract All…** → **Browse…** and choose your **Documents** folder → **Extract**. Windows makes a folder called `Kalamo Bhala 1.12.26` and opens it. Don't start Kalamo from inside the ZIP without unpacking it: it will not work properly.
 
 **Step 5. Start Kalamo.** In the new folder, double-click **Start Kalamo**.
 
@@ -41,7 +41,7 @@ You don't need to know anything about GitHub. This page is just where Kalamo is 
 - **If you see "Windows protected your PC" (SmartScreen):** click **More info**, then **Run anyway**. *(Kalamo is not signed with a paid certificate, so Windows warns you once.)*
 - **If you see "Smart App Control blocked…" (no "Run anyway" button):**
   1. Make sure you ticked **Unblock** on the ZIP *before* unpacking (Step 3). If you unpacked it first, delete the unpacked folder, Unblock the ZIP, and Extract All again.
-  2. If Smart App Control still blocks `.bat` script files on your PC, start Kalamo directly with the signed Python inside the folder: open the `Kalamo Bhala 0.85` folder, right-click empty space inside the folder → **Open in Terminal**, and run:
+  2. If Smart App Control still blocks `.bat` script files on your PC, start Kalamo directly with the signed Python inside the folder: open the `Kalamo Bhala 1.12.26` folder, right-click empty space inside the folder → **Open in Terminal**, and run:
      ```powershell
      .\python\python.exe -m kalamo
      ```
@@ -76,7 +76,7 @@ Intel Mac: **[⬇ Mac (Intel)](../../releases/latest/download/Kalamo-Bhala-Mac-I
 
 **Step 2. Unpack it.** Right-click → **Extract Here**, or in a terminal: `tar -xzf Kalamo-Bhala-Linux-x64.tar.gz`.
 
-**Step 3. Start Kalamo.** In a terminal: `cd "Kalamo Bhala 0.85"` and `./start-kalamo.sh` (you can also run `./create-shortcut.sh` for an app menu / desktop icon). Keep the terminal open; your browser opens Kalamo. Then continue at Windows step 8.
+**Step 3. Start Kalamo.** In a terminal: `cd "Kalamo Bhala 1.12.26"` and `./start-kalamo.sh` (you can also run `./create-shortcut.sh` for an app menu / desktop icon). Keep the terminal open; your browser opens Kalamo. Then continue at Windows step 8.
 
 </details>
 
@@ -101,7 +101,7 @@ All downloads and older versions: [Releases](../../releases).
 
 ## Updating and removing
 
-- **Update:** once a week Kalamo checks for a new version. When there is one, a pop-up offers **Download and install** (Windows and Mac; on Linux it opens the download page for now): Kalamo downloads it, checks it, unpacks it next to your current folder and restarts in the new version; then it offers to delete the old folder. Your writing (`Documents/MyWritings`), settings and API keys are kept, because they are not in Kalamo's folder. (Versions before 0.53 update by hand: quit, unpack the new version, start it.)
+- **Update:** once a week Kalamo checks for a new version. When there is one, a pop-up offers **Download and install** (Windows and Mac; on Linux it opens the download page for now): Kalamo downloads it, checks it, sets up the new version next to your current folder, restarts cleanly, and takes care of the old version automatically. Your writing (`Documents/MyWritings`), settings and API keys are always kept, because they are not in Kalamo's folder. (Versions before 0.53 update by hand: quit, unpack the new version, start it.)
 - **Remove:** delete the app folder. Your writing stays in `Documents/MyWritings`.
 
 ## Questions and problems

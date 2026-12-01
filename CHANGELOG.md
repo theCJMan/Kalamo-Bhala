@@ -1,5 +1,13 @@
 # Changes
 
+## 1.12.26 (1 December 2026)
+
+- **Desktop & Phone synchronization:** Desktop and mobile companion ([app.kalamobhala.com](https://app.kalamobhala.com)) unified under version 1.12.26.
+- **Clean and simplified upgrading:** One-click in-app update checks, automated verified installation, and clean restart. Your writing, settings, and project files are always preserved.
+- **High-speed offline math engine:** Built-in high-performance core for instant formula typing and LaTeX translation without internet.
+- **Interactive Math, Graphs & Voice:** Typeset formulas (`/math`), plot interactive function curves (`/drawgraph`), use Euclidean geometry and municipal tariff templates, and speak equations with Math Voice (`/dictatemath`).
+- **Privacy-first design:** Offline by default with zero background telemetry or external data collection.
+
 ## 0.85 (November 2026)
 
 - **Mathematics & LaTeX in the Editor (KaTeX):** Typeset beautiful mathematics with offline KaTeX rendering. Insert display block equations (`$$` or ````math`) and inline formulas (`$...$`) via the toolbar `∑` button, `/math`, or keyboard shortcuts.
