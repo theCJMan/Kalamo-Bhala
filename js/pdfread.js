@@ -38,6 +38,35 @@ function pageLines(content, viewport) {
   return lines.map((l) => ({ ...l, text: l.text.replace(/\s+/g, ' ').trim() }));
 }
 
+/** The AI's tables made safe for the editor (lion-25, the owner's test of 26 Nov 2026: one row with "(2)" after its last |
+ * made a whole imported paper show as Markdown text). Text after a row's last | goes under the table; a header with
+ * fewer cells than its rows gets empty ones (else the editor drops the extra cells); a blank line before and after. */
+export function tidyTables(md) {
+  const lines = (md || '').split('\n');
+  const isRow = (s) => /^[ \t]*\|/.test(s);
+  const isRule = (s) => /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/.test(s) && s.includes('-');
+  const split = (s) => { const parts = s.trim().split(/(?<!\\)\|/); return { cells: parts.slice(1, parts.length > 2 ? -1 : undefined), after: parts.length > 2 ? parts[parts.length - 1].trim() : '' }; };
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!(isRow(lines[i]) && i + 1 < lines.length && isRule(lines[i + 1]))) { out.push(lines[i]); continue; }
+    let j = i + 2;
+    while (j < lines.length && isRow(lines[j])) j++;
+    const rows = [lines[i], ...lines.slice(i + 2, j)].map(split);
+    const n = Math.max(...rows.map((r) => r.cells.length));
+    const rule = lines[i + 1].trim().replace(/^\||\|$/g, '').split('|');
+    while (rule.length < n) rule.push(' --- ');
+    const head = rows[0].cells.slice();
+    while (head.length < n) head.push(' ');
+    const after = rows.map((r) => r.after).filter(Boolean);
+    if (out.length && out[out.length - 1].trim()) out.push('');
+    out.push(`|${head.join('|')}|`, `|${rule.join('|')}|`, ...rows.slice(1).map((r) => `|${r.cells.join('|')}|`));
+    if (after.length) out.push('', after.join(' '));
+    if (j < lines.length && lines[j].trim()) out.push('');
+    i = j - 1;
+  }
+  return out.join('\n');
+}
+
 function repeatedLines(pages) {
   const count = new Map();
   const key = (t) => t.replace(/\d+/g, '#').toLowerCase();
@@ -65,7 +94,7 @@ export function pagesToMarkdown(all, pages, pictures) {
   const level = (l) => { const i = headingSizes.indexOf(Math.round(l.size)); return i < 0 ? 0 : i + 1; };
   const out = [];
   for (const p of pages) {
-    if (p.aiText != null) { out.push(p.aiText.trim()); if (pictures[p.n]) out.push(pictures[p.n]); continue; }
+    if (p.aiText != null) { out.push(tidyTables(p.aiText).trim()); if (pictures[p.n]) out.push(pictures[p.n]); continue; }
     let para = null, lastY = null, lastEnd = null;
     const gap = body * 1.6;
     const right = Math.max(0, ...p.lines.map((l) => l.end || 0));

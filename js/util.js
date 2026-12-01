@@ -52,6 +52,8 @@ const ICONS = {
   'cloud-off': 'M7 18.5h10.5a3.5 3.5 0 00.6-6.95A5.5 5.5 0 007.6 9.3 4.6 4.6 0 007 18.5zM4 4l16 16',
   send: 'M4 12l16-7-6 15-2.5-6.5z',
   insert: 'M12 4v10M7.5 9.5L12 14l4.5-4.5M5 19h14',
+  lock: 'M6 11h12v9.5H6zM8.5 11V8a3.5 3.5 0 017 0v3M12 14.5v2.5',
+  unlock: 'M6 11h12v9.5H6zM8.5 11V8a3.5 3.5 0 016.9-.8M12 14.5v2.5',
 };
 export function icon(name, cls = 'ic') {
   const ns = 'http://www.w3.org/2000/svg';
@@ -188,12 +190,18 @@ export const go = (hash) => navigate(hash);
 
 // ---------- sheets: panels that slide up from the bottom ----------
 let sheetStack = [];
-/** sheet({title, body, actions, onClose, tall}) -> {el, close()}. Tapping the shade or Back closes it. */
+/**
+ * sheet({title, body, actions, onClose, tall}) -> {el, close()}. Tapping the shade, Back or the title bar's ✕ closes it.
+ * Every sheet has a title bar with ✕ (aria-label "Close") at the top right (owner, 18 Nov 2026); the ✕ closes the same
+ * way as Back and the shade (reason 'x'), so a guard can still ask first and onClose does the cleaning up.
+ * A plain Close button, when a sheet has one, goes last in actions: the bottom right.
+ */
 export function sheet({ title, body, actions, onClose, tall, cls, guard }) {
   const shade = h('div', { class: 'shade' });
+  const xBtn = h('button', { type: 'button', class: 'icon-btn sheet-x', 'aria-label': 'Close', onclick: () => me.close('x') }, icon('close'));
   const panel = h('section', { class: `sheet${tall ? ' tall' : ''}${cls ? ' ' + cls : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Panel' },
     h('div', { class: 'grip', 'aria-hidden': 'true' }),
-    title ? h('header', { class: 'sheet-head' }, h('h2', {}, title)) : null,
+    h('header', { class: 'sheet-head' }, h('h2', {}, title || ''), xBtn),
     h('div', { class: 'sheet-body' }, body),
     actions && actions.length ? h('footer', { class: 'sheet-foot' }, actions) : null);
   let closed = false;
@@ -227,7 +235,7 @@ export function closeAllSheets() { [...sheetStack].reverse().forEach((s) => s.cl
 
 /**
  * Typing {{ in a text box shows the variables that work there, just above it; tapping one puts {{name}} in.
- * vars: [[name, meaning]]. Returns a function that hides the list.
+ * vars: [[name, meaning]], or a function giving them when {{ is typed. Returns a function that hides the list.
  */
 export function varHints(field, vars) {
   const box = h('div', { class: 'var-hints hidden', role: 'listbox', 'aria-label': 'Variables' });
@@ -248,7 +256,7 @@ export function varHints(field, vars) {
     const upto = field.value.slice(0, field.selectionStart);
     const m = /\{\{\s*([a-z_]*)$/i.exec(upto);
     if (!m || document.activeElement !== field) { hide(); return; }
-    const hits = vars.filter(([n]) => n.startsWith(m[1].toLowerCase()));
+    const hits = (typeof vars === 'function' ? vars() : vars).filter(([n]) => n.startsWith(m[1].toLowerCase()));
     if (!hits.length) { hide(); return; }
     start = m.index;
     box.replaceChildren(...hits.map(([n, meaning]) => h('button', { type: 'button', role: 'option',

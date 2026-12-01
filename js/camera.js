@@ -76,9 +76,10 @@ export function openCamera(opts = {}) {
     const zoomRow = h('div', { class: 'cam-zoom hidden', role: 'group', 'aria-label': 'Zoom' });
     const el = h('div', { class: 'camera', role: 'dialog', 'aria-modal': 'true', 'aria-label': opts.title || 'Camera' },
       view,
+      // ✕ (Close) at the top right, like every pop-up (owner, 18 Nov 2026)
       h('header', { class: 'cam-top' },
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Cancel', onclick: () => cancel() }, icon('close')),
-        h('b', {}, opts.title || 'Camera'), count, guideBtn),
+        h('b', {}, opts.title || 'Camera'), count, guideBtn,
+        h('button', { type: 'button', class: 'icon-btn cam-x', 'aria-label': 'Close', onclick: () => cancel() }, icon('close'))),
       h('div', { class: 'cam-controls' },
         zoomRow,
         h('footer', { class: 'cam-bottom' },
@@ -270,7 +271,7 @@ export function openCamera(opts = {}) {
       const later = h('button', { type: 'button', class: 'btn small cam-later', onclick: () => move(1) }, 'Later');
       const out = h('button', { type: 'button', class: 'btn small danger cam-out', onclick: () => takeOut() }, icon('trash'), 'Take out');
       const box = h('div', { class: 'cam-review', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pictures taken' },
-        h('header', { class: 'cam-top' }, h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Back to the camera', onclick: () => shut() }, icon('close')), title),
+        h('header', { class: 'cam-top' }, title, h('button', { type: 'button', class: 'icon-btn cam-x', 'aria-label': 'Close', title: 'Back to the camera', onclick: () => shut() }, icon('close'))),
         h('div', { class: 'cam-review-view' }, img, prev, next),
         h('footer', { class: 'cam-review-bar' }, earlier, out, later));
       el.append(box);

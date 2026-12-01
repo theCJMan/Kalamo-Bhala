@@ -1,15 +1,26 @@
-// Google Drive: sign-in (Google Identity Services token client) and the few Drive v3 calls the sync needs.
+// Google Drive, a storage provider (the interface is described in storage.js): sign-in (Google Identity Services
+// token client) and the few Drive v3 calls the sync needs.
 // Files are plain .md files in the library folder that Google Drive for desktop also syncs on the PC.
 // The access token lasts about an hour and is kept on this phone only (never in the library).
 import { CONFIG } from './config.js';
 import { googleClientId, kvGet, kvSet } from './settings.js';
+import { NeedSignIn, CloudError, decodeText, mimeOf } from './cloud.js';
+
+export const key = 'drive';
+export const label = 'Google Drive';
+export const short = 'Drive';
+export const company = 'Google';
+export const accountLabel = 'Google account';
+export const rootId = 'root';
+export const rootName = 'My Drive';
+export const folderKey = 'drive_folder';
+/** Always offered: a client ID is built in, and another one can be pasted in Settings. */
+export const configured = () => true;
 
 const SCOPE = 'https://www.googleapis.com/auth/drive';
 export const FOLDER = 'application/vnd.google-apps.folder';
-export class NeedSignIn extends Error {}
-export class DriveError extends Error {
-  constructor(msg, status) { super(msg); this.status = status; }
-}
+const DriveError = CloudError;
+export { NeedSignIn, DriveError };
 
 let gisLoaded = null;
 function loadGis() {
@@ -37,7 +48,7 @@ export function needsRenewal() {
 /** Load Google's sign-in script early, so a renewal on a tap starts at once. */
 export const preload = () => loadGis().catch(() => {});
 
-/** Ask Google for a token. Must be called from a tap (Google opens its own window the first time). */
+/** Ask Google for a token. Must be called from a tap (Google opens its own window the first time; the page stays). */
 export async function signIn() {
   const id = googleClientId();
   if (!id) throw new DriveError('No Google client ID yet. Add it in Settings → Google Drive (see the setup steps).');
@@ -88,6 +99,10 @@ async function call(method, path, { query, body, headers, upload, raw } = {}) {
 }
 
 const FIELDS = 'id,name,mimeType,md5Checksum,modifiedTime,size,parents,trashed';
+/** A Drive file as the sync sees it (storage.js). */
+const item = (f) => f && ({ id: f.id, name: f.name, folder: f.mimeType === FOLDER,
+  skip: f.mimeType !== FOLDER && String(f.mimeType || '').startsWith('application/vnd.google-apps'),   // Google Docs, Sheets...
+  hash: f.md5Checksum || '', size: f.size, mime: f.mimeType || '' });
 const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
 /** Children of a folder (not in Drive's bin). */
@@ -99,20 +114,16 @@ export async function children(folderId, onlyFolders = false) {
       fields: `nextPageToken,files(${FIELDS})`, pageSize: '1000', includeItemsFromAllDrives: 'true' };
     if (pageToken) query.pageToken = pageToken;
     const r = await call('GET', '/files', { query });
-    out.push(...(r.files || []));
+    out.push(...(r.files || []).map(item));
     pageToken = r.nextPageToken;
   } while (pageToken);
   return out;
 }
-export const meta = (id) => call('GET', `/files/${encodeURIComponent(id)}`, { query: { fields: FIELDS } });
+const meta = (id) => call('GET', `/files/${encodeURIComponent(id)}`, { query: { fields: FIELDS } });
 
 export async function downloadText(id) {
   const r = await call('GET', `/files/${encodeURIComponent(id)}`, { query: { alt: 'media' }, raw: true });
-  const buf = new Uint8Array(await r.arrayBuffer());
-  const start = buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf ? 3 : 0;   // a BOM, as the desktop's decode()
-  let t;
-  try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(start)); } catch (e) { t = new TextDecoder('windows-1252').decode(buf.subarray(start)); }
-  return t.replace(/\r\n/g, '\n');
+  return decodeText(new Uint8Array(await r.arrayBuffer()));
 }
 export async function downloadBlob(id, mime) {
   const r = await call('GET', `/files/${encodeURIComponent(id)}`, { query: { alt: 'media' }, raw: true });
@@ -120,10 +131,10 @@ export async function downloadBlob(id, mime) {
   return mime && b.type !== mime ? new Blob([b], { type: mime }) : b;
 }
 
-export const createFolder = (name, parentId) => call('POST', '/files', {
+export const createFolder = async (name, parentId) => item(await call('POST', '/files', {
   query: { fields: FIELDS }, headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ name, mimeType: FOLDER, parents: [parentId] }),
-});
+}));
 
 function multipart(metaObj, content, mime) {
   const boundary = 'kalamo' + Math.random().toString(36).slice(2);
@@ -133,24 +144,24 @@ function multipart(metaObj, content, mime) {
   ]);
   return { body, type: `multipart/related; boundary=${boundary}` };
 }
-const mimeOf = (name, content) => (content instanceof Blob && content.type) || (/\.txt$/i.test(name) ? 'text/plain' : 'text/markdown');
 
-/** A new file. content: text or Blob. Returns {id, md5Checksum, ...}. */
-export function upload(name, parentId, content) {
+/** A new file. content: text or Blob. (Drive allows two files of the same name, so a name is never "taken".) */
+export async function upload(name, parentId, content) {
   const mime = mimeOf(name, content);
   const m = multipart({ name, parents: [parentId] }, content, mime);
-  return call('POST', '/files', { upload: true, query: { uploadType: 'multipart', fields: FIELDS }, headers: { 'Content-Type': m.type }, body: m.body });
+  return item(await call('POST', '/files', { upload: true, query: { uploadType: 'multipart', fields: FIELDS }, headers: { 'Content-Type': m.type }, body: m.body }));
 }
 /** New content for an existing file (keeps its id, name and place). */
-export function update(id, name, content) {
-  return call('PATCH', `/files/${encodeURIComponent(id)}`, { upload: true, query: { uploadType: 'media', fields: FIELDS },
-    headers: { 'Content-Type': mimeOf(name, content) }, body: content });
+export async function update(id, name, content) {
+  return item(await call('PATCH', `/files/${encodeURIComponent(id)}`, { upload: true, query: { uploadType: 'media', fields: FIELDS },
+    headers: { 'Content-Type': mimeOf(name, content) }, body: content }));
 }
-/** Rename and/or move. */
-export function moveTo(id, name, newParent, oldParents) {
+/** Rename and/or move into parentId (the same Drive file). */
+export async function move(id, name, parentId) {
+  const m = await meta(id);
   const query = { fields: FIELDS };
-  if (newParent) { query.addParents = newParent; if (oldParents?.length) query.removeParents = oldParents.join(','); }
-  return call('PATCH', `/files/${encodeURIComponent(id)}`, { query, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+  if (!(m.parents || []).includes(parentId)) { query.addParents = parentId; if (m.parents?.length) query.removeParents = m.parents.join(','); }
+  return item(await call('PATCH', `/files/${encodeURIComponent(id)}`, { query, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }));
 }
 /** To Drive's bin (the writer can still restore it there for 30 days). */
 export const trash = (id) => call('PATCH', `/files/${encodeURIComponent(id)}`, {

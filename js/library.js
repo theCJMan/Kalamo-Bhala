@@ -56,6 +56,24 @@ export async function renameProject(pid, title) {
   return n;
 }
 
+/** A copy of the whole project: "<name> (copy)", "<name> (copy 2)", … (the desktop's duplicate_project). Its trash,
+ * safety copies and GitHub link are not copied. Returns the new project's name. */
+export async function duplicateProject(pid) {
+  let name = `${pid} (copy)`;
+  for (let n = 2; fs.exists(name); n++) name = `${pid} (copy ${n})`;
+  const skip = ['trash', 'safety', 'recovery', 'git', 'github.json'].map((x) => `${pid}/${META}/${x}`);
+  await fs.mkdirp(name);
+  for (const x of fs.under(pid)) {
+    if (x.path === pid || skip.some((k) => x.path === k || x.path.startsWith(k + '/'))) continue;
+    const np = name + x.path.slice(pid.length);
+    if (x.kind === 'folder') await fs.mkdirp(np);
+    else if (x.text != null || x.blob) await fs.write(np, x.text != null ? x.text : { blob: x.blob, mime: x.mime });
+  }
+  const m = readJson(`${name}/${META}/project.json`, {});
+  await writeJson(`${name}/${META}/project.json`, { ...m, title: name, created: nowIso() });
+  return name;
+}
+
 /** Like the desktop: the project folder moves to <library>/.trash/<when> - <name>. */
 export async function deleteProject(pid) {
   await fs.mkdirp('.trash');
@@ -82,27 +100,27 @@ function ordered(pid, rel, o) {
     .sort((a, b) => ((names[a] !== 'folder') - (names[b] !== 'folder')) || natural(a, b));
   return { list: [...saved, ...rest], names };
 }
-function walk(pid, rel, o) {
+function walk(pid, rel, o, lk) {
   const kids = [];
   let words = 0, files = 0;
   const { list, names } = ordered(pid, rel, o);
   for (const n of list) {
     const crel = rel ? `${rel}/${n}` : n;
     if (names[n] === 'folder') {
-      const w = walk(pid, crel, o);
+      const w = walk(pid, crel, o, lk);
       if (!rel && HIDDEN_ROOT.includes(n.toLowerCase()) && w.files === 0) continue;
       kids.push({ name: n, path: crel, type: 'folder', words: w.words, files: w.files, children: w.kids });
       words += w.words; files += w.files;
     } else {
       const w = countWords(fs.read(`${pid}/${crel}`) || '');
-      kids.push({ name: n, path: crel, type: 'file', words: w });
+      kids.push({ name: n, path: crel, type: 'file', words: w, locked: lk.has(crel) });
       words += w; files += 1;
     }
   }
   return { kids, words, files };
 }
 export function tree(pid) {
-  const w = walk(pid, '', order(pid));
+  const w = walk(pid, '', order(pid), locks(pid));
   return { title: meta(pid).title, words: w.words, files: w.files, children: w.kids };
 }
 /** Every document in binder order (for opening the first one). */
@@ -147,6 +165,31 @@ async function rewrite(pid, oldRel, newRel) {
     }
     if (JSON.stringify(files) !== JSON.stringify(tog.files)) await writeJson(tp, { ...tog, files: files.sort() });
   }
+  // locked documents keep their lock under the new name; a deleted one loses it (the desktop's _rewrite)
+  const lk = locks(pid);
+  const nlk = new Set();
+  for (const f of lk) {
+    if (f === oldRel || f.startsWith(oldRel + '/')) { if (newRel != null) nlk.add(newRel + f.slice(oldRel.length)); }
+    else nlk.add(f);
+  }
+  if ([...lk].sort().join('\n') !== [...nlk].sort().join('\n')) await saveLocks(pid, nlk);
+  // each document's own font (.kalamo/fonts.json, wren) goes along (lion)
+  const fp = `${pid}/${META}/fonts.json`;
+  const fj = readJson(fp, null);
+  const ff = fj && fj.files && typeof fj.files === 'object' ? fj.files : null;
+  if (ff && Object.keys(ff).some((r) => r === oldRel || r.startsWith(oldRel + '/'))) {
+    const nf = {};
+    for (const [r, v] of Object.entries(ff)) {
+      if (r === oldRel || r.startsWith(oldRel + '/')) { if (newRel != null) nf[newRel + r.slice(oldRel.length)] = v; }
+      else nf[r] = v;
+    }
+    await writeJson(fp, { ...fj, files: nf });
+  }
+  // the version history moves with the document; after a delete it stays (a restored document has it again)
+  if (newRel != null) {
+    const hOld = `${pid}/${META}/history/${oldRel}`, hNew = `${pid}/${META}/history/${newRel}`;
+    if (fs.exists(hOld) && !fs.exists(hNew)) { try { await fs.move(hOld, hNew); } catch (e) { /* kept where it was */ } }
+  }
   const o = order(pid);
   const out = {};
   for (const [k, v] of Object.entries(o)) {
@@ -172,6 +215,100 @@ export async function renameNode(pid, rel, newName) {
   const { list } = ordered(pid, pr, order(pid));
   await setOrder(pid, pr, list.map((x) => (x === name ? n : x)));
   return newRel;
+}
+
+/** Move a document or folder into another folder ('' = the top of the project), at the end (the desktop's move_node).
+ * The same files move (on Google Drive too), so nothing is copied. Returns the new path. */
+export async function moveNode(pid, rel, dest) {
+  const e = fs.get(abs(pid, rel));
+  if (!e) fail('Not found.');
+  if (dest && !fs.isFolder(abs(pid, dest))) fail('That folder is not there any more.');
+  if (e.kind === 'folder' && (dest === rel || dest.startsWith(rel + '/'))) fail('A folder cannot be moved into itself.');
+  const name = rel.slice(rel.lastIndexOf('/') + 1);
+  const from = parentRel(rel);
+  const newRel = dest ? `${dest}/${name}` : name;
+  if (from === dest) return rel;
+  if (fs.exists(abs(pid, newRel))) fail(`'${name}' already exists in that folder.`);
+  const { list: srcList } = ordered(pid, from, order(pid));
+  await fs.move(abs(pid, rel), abs(pid, newRel));
+  await rewrite(pid, rel, newRel);
+  await setOrder(pid, from, srcList.filter((x) => x !== name));
+  const { list } = ordered(pid, dest, order(pid));
+  await setOrder(pid, dest, [...list.filter((x) => x !== name), name]);
+  return newRel;
+}
+
+/** Every folder of the project ('' first, then in binder order), for "Move to folder…". */
+export function folders(pid) {
+  const out = [''];
+  const go = (kids) => kids.forEach((k) => { if (k.type === 'folder') { out.push(k.path); go(k.children); } });
+  go(tree(pid).children);
+  return out;
+}
+
+/** A copy next to it ("<name> - Copy", "<name> - Copy 2", …, the desktop's duplicate_item), placed right after the
+ * original. A copy keeps the original's font; it has no version history of its own. Returns the copy's path. */
+export async function duplicateNode(pid, rel) {
+  const e = fs.get(abs(pid, rel));
+  if (!e) fail('Not found.');
+  const pr = parentRel(rel);
+  const name = rel.slice(rel.lastIndexOf('/') + 1);
+  const m = e.kind === 'file' ? name.match(/^(.*?)(\.[^.]+)?$/) : [name, name, ''];
+  const stem = m[1], ext = m[2] || '';
+  let cand = `${stem} - Copy${ext}`;
+  for (let n = 2; fs.exists(abs(pid, pr ? `${pr}/${cand}` : cand)); n++) cand = `${stem} - Copy ${n}${ext}`;
+  const target = pr ? `${pr}/${cand}` : cand;
+  const src = abs(pid, rel), dst = abs(pid, target);
+  if (e.kind === 'file') await fs.write(dst, e.text != null ? e.text : { blob: e.blob, mime: e.mime });
+  else {
+    await fs.mkdirp(dst);
+    for (const x of fs.under(src)) {
+      const np = dst + x.path.slice(src.length);
+      if (x.kind === 'folder') await fs.mkdirp(np);
+      else if (x.text != null || x.blob) await fs.write(np, x.text != null ? x.text : { blob: x.blob, mime: x.mime });
+    }
+    // the folder's own order goes along
+    const o = order(pid);
+    let changed = false;
+    for (const [k, v] of Object.entries(o)) {
+      if (k === rel || k.startsWith(rel + '/')) { o[target + k.slice(rel.length)] = v; changed = true; }
+    }
+    if (changed) await saveOrder(pid, o);
+  }
+  // the copy keeps the original's font (the desktop's _copy_fonts)
+  const fp = `${pid}/${META}/fonts.json`;
+  const fj = readJson(fp, null);
+  const ff = fj && fj.files && typeof fj.files === 'object' ? fj.files : null;
+  if (ff) {
+    const add = {};
+    for (const [r, v] of Object.entries(ff)) if (r === rel || r.startsWith(rel + '/')) add[target + r.slice(rel.length)] = v;
+    if (Object.keys(add).length) await writeJson(fp, { ...fj, files: { ...ff, ...add } });
+  }
+  const { list } = ordered(pid, pr, order(pid));
+  const without = list.filter((x) => x !== cand);
+  const i = without.indexOf(name);
+  without.splice(i < 0 ? without.length : i + 1, 0, cand);
+  await setOrder(pid, pr, without);
+  return target;
+}
+
+/** Sort a folder's items A to Z ('' = the top of the project): folders first, then documents, numbers in number order
+ * ("Chapter 2" before "Chapter 10"), as a new binder order the desktop shows too. */
+export async function sortFolder(pid, rel) {
+  const names = visibleNames(abs(pid, rel));
+  const before = ordered(pid, rel, order(pid)).list;   // the writer's own order, for Undo
+  const list = Object.keys(names).sort((a, b) => ((names[a] !== 'folder') - (names[b] !== 'folder')) || natural(a, b));
+  await setOrder(pid, rel, list);
+  return { list, before };
+}
+
+/** Undo Sort A to Z: the order from before (items added since go at the end, items gone are left out). */
+export async function restoreOrder(pid, rel, before) {
+  const names = visibleNames(abs(pid, rel));
+  const list = before.filter((n) => n in names);
+  for (const n of ordered(pid, rel, order(pid)).list) if (!list.includes(n)) list.push(n);
+  await setOrder(pid, rel, list);
+  return list;
 }
 
 /** Move up (-1) or down (+1) among its siblings. */
@@ -235,10 +372,38 @@ export async function trashRestore(pid, tid) {
   return rel;
 }
 
+// ---------- document locks (the desktop's Document Lock): <project>/.kalamo/locks.json = {"files": [sorted paths]} ----------
+// A locked document cannot be changed on the phone (saveDoc refuses it, the writing screen is read-only). Renames and
+// moves take the lock along; a delete drops it (as on the desktop, a locked document may be deleted: it goes to the trash).
+export const LOCKED_MESSAGE = 'This document is locked.';
+const locksPath = (pid) => `${pid}/${META}/locks.json`;
+/** The project's locked documents (paths relative to the project). */
+export function locks(pid) {
+  const j = readJson(locksPath(pid), {});
+  return new Set(j && Array.isArray(j.files) ? j.files.filter((f) => typeof f === 'string') : []);
+}
+export const isLocked = (pid, rel) => !!rel && locks(pid).has(rel);
+const saveLocks = (pid, s) => writeJson(locksPath(pid), { files: [...s].sort() });
+
+/** Lock or unlock a document, or every document in a folder (the desktop's set_lock). */
+export async function setLock(pid, rel, locked) {
+  const e = rel ? fs.get(abs(pid, rel)) : null;
+  if (!e) fail('Not found.');
+  const s = locks(pid);
+  const docs = e.kind === 'file' ? [rel]
+    : fs.under(abs(pid, rel)).filter((x) => x.kind === 'file' && isDoc(x.path)).map((x) => x.path.slice(pid.length + 1))
+      .filter((r) => !r.split('/').some((p) => p.startsWith('.')));
+  for (const r of docs) { if (locked) s.add(r); else s.delete(r); }
+  await saveLocks(pid, s);
+  return !!locked;
+}
+
 // ---------- documents ----------
 export const readDoc = (pid, rel) => fs.read(abs(pid, rel));
-export async function saveDoc(pid, rel, text) {
+/** opts.force: write even though the document is locked (only for changes made before the lock was known). */
+export async function saveDoc(pid, rel, text, opts = {}) {
   if (!fs.get(abs(pid, rel))) fail('This document is gone (deleted or renamed elsewhere).');
+  if (!opts.force && isLocked(pid, rel)) fail(LOCKED_MESSAGE);
   await fs.write(abs(pid, rel), text);
 }
 

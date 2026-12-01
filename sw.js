@@ -1,6 +1,6 @@
-// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 0.7.5.
+// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 1.12.26.
 // The writing itself is never here (it is in IndexedDB); this only caches the app's own files.
-const CACHE = 'kalamo-mobile-0.7.5';
+const CACHE = 'kalamo-mobile-1.12.26';
 const FILES = [
  "./",
  "ai-data.json",
@@ -13,28 +13,127 @@ const FILES = [
  "js/binder.js",
  "js/camera.js",
  "js/chat.js",
+ "js/cloud.js",
  "js/config.js",
+ "js/dictate.js",
+ "js/draw.js",
  "js/drive.js",
+ "js/dropbox.js",
+ "js/elements.js",
+ "js/findbar.js",
+ "js/fontpick.js",
+ "js/footnotes.js",
+ "js/gallery.js",
+ "js/history.js",
  "js/imports.js",
+ "js/insert.js",
+ "js/jobprompts.js",
  "js/library.js",
+ "js/links.js",
  "js/main.js",
+ "js/mathguide.js",
+ "js/mathvoice.js",
+ "js/mentions.js",
  "js/modelpick.js",
+ "js/moredocs.js",
  "js/oauth.js",
  "js/office.js",
+ "js/olddoc.js",
+ "js/onedrive.js",
+ "js/pages.js",
  "js/pdfread.js",
+ "js/picturegen.js",
+ "js/picturemask.js",
  "js/pictures.js",
+ "js/print.js",
  "js/projects.js",
+ "js/readaloud.js",
  "js/runner.js",
+ "js/scibuttons.js",
+ "js/sciguide.js",
+ "js/scivoice.js",
+ "js/search.js",
  "js/settings.js",
  "js/settingsui.js",
  "js/setup.js",
+ "js/share.js",
+ "js/stats.js",
+ "js/storage.js",
  "js/sync.js",
+ "js/textjobs.js",
  "js/update.js",
  "js/util.js",
  "js/vfs.js",
  "js/write.js",
+ "js/zip.js",
  "manifest.webmanifest",
  "vendor/kalamo-editor.js",
+ "vendor/katex/LICENSE",
+ "vendor/katex/fonts/KaTeX_AMS-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_AMS-Regular.woff",
+ "vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Caligraphic-Bold.ttf",
+ "vendor/katex/fonts/KaTeX_Caligraphic-Bold.woff",
+ "vendor/katex/fonts/KaTeX_Caligraphic-Bold.woff2",
+ "vendor/katex/fonts/KaTeX_Caligraphic-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Caligraphic-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Caligraphic-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Fraktur-Bold.ttf",
+ "vendor/katex/fonts/KaTeX_Fraktur-Bold.woff",
+ "vendor/katex/fonts/KaTeX_Fraktur-Bold.woff2",
+ "vendor/katex/fonts/KaTeX_Fraktur-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Fraktur-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Fraktur-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Main-Bold.ttf",
+ "vendor/katex/fonts/KaTeX_Main-Bold.woff",
+ "vendor/katex/fonts/KaTeX_Main-Bold.woff2",
+ "vendor/katex/fonts/KaTeX_Main-BoldItalic.ttf",
+ "vendor/katex/fonts/KaTeX_Main-BoldItalic.woff",
+ "vendor/katex/fonts/KaTeX_Main-BoldItalic.woff2",
+ "vendor/katex/fonts/KaTeX_Main-Italic.ttf",
+ "vendor/katex/fonts/KaTeX_Main-Italic.woff",
+ "vendor/katex/fonts/KaTeX_Main-Italic.woff2",
+ "vendor/katex/fonts/KaTeX_Main-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Main-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Main-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Math-BoldItalic.ttf",
+ "vendor/katex/fonts/KaTeX_Math-BoldItalic.woff",
+ "vendor/katex/fonts/KaTeX_Math-BoldItalic.woff2",
+ "vendor/katex/fonts/KaTeX_Math-Italic.ttf",
+ "vendor/katex/fonts/KaTeX_Math-Italic.woff",
+ "vendor/katex/fonts/KaTeX_Math-Italic.woff2",
+ "vendor/katex/fonts/KaTeX_SansSerif-Bold.ttf",
+ "vendor/katex/fonts/KaTeX_SansSerif-Bold.woff",
+ "vendor/katex/fonts/KaTeX_SansSerif-Bold.woff2",
+ "vendor/katex/fonts/KaTeX_SansSerif-Italic.ttf",
+ "vendor/katex/fonts/KaTeX_SansSerif-Italic.woff",
+ "vendor/katex/fonts/KaTeX_SansSerif-Italic.woff2",
+ "vendor/katex/fonts/KaTeX_SansSerif-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_SansSerif-Regular.woff",
+ "vendor/katex/fonts/KaTeX_SansSerif-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Script-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Script-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Script-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Size1-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Size1-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Size1-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Size2-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Size2-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Size2-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Size3-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Size3-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Size3-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Size4-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Size4-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Size4-Regular.woff2",
+ "vendor/katex/fonts/KaTeX_Typewriter-Regular.ttf",
+ "vendor/katex/fonts/KaTeX_Typewriter-Regular.woff",
+ "vendor/katex/fonts/KaTeX_Typewriter-Regular.woff2",
+ "vendor/katex/katex.min.css",
+ "vendor/katex/katex.min.js",
+ "vendor/katex/mhchem.min.js",
+ "vendor/mermaid/LICENSE",
+ "vendor/mermaid/mermaid.min.js",
  "vendor/pdfjs/LICENSE",
  "vendor/pdfjs/cmaps/78-EUC-H.bcmap",
  "vendor/pdfjs/cmaps/78-EUC-V.bcmap",
@@ -222,8 +321,13 @@ const FILES = [
  "vendor/pdfjs/standard_fonts/LiberationSans-Bold.ttf",
  "vendor/pdfjs/standard_fonts/LiberationSans-BoldItalic.ttf",
  "vendor/pdfjs/standard_fonts/LiberationSans-Italic.ttf",
- "vendor/pdfjs/standard_fonts/LiberationSans-Regular.ttf"
+ "vendor/pdfjs/standard_fonts/LiberationSans-Regular.ttf",
+ "vendor/smiles-drawer/LICENSE.md",
+ "vendor/smiles-drawer/smiles-drawer.min.js"
 ];
+// Excalidraw (/draw, /callout; lion): 8 MB, so not in the copy above (every update would fetch it again). It is kept in
+// its own cache the first time it is used and stays across app updates (only a new Excalidraw copy replaces it).
+const DRAW_CACHE = 'kalamo-draw-1ec43b977850';
 
 // cache: 'reload' = always fetch fresh from the server; otherwise the browser's own HTTP cache can hand an update
 // the previous version's files (a phone once kept a broken write.js that way).
@@ -232,7 +336,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map(fresh))));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('kalamo-mobile-') && k !== CACHE).map((k) => caches.delete(k))))
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => (k.startsWith('kalamo-mobile-') && k !== CACHE) || (k.startsWith('kalamo-draw-') && k !== DRAW_CACHE)).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
@@ -251,12 +355,22 @@ async function repair() {
 self.addEventListener('message', (e) => {
   if (!e.data) return;
   if (e.data.type === 'SKIP_WAITING') self.skipWaiting();
-  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '0.7.5', ...r })));
+  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '1.12.26', ...r })));
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;     // OpenRouter, Google: always live
   if (u.pathname.endsWith('/version.json')) return;                            // the update check: always live
+  if (u.pathname.includes('/vendor/excalidraw/')) {                             // the drawing tool: kept once it came
+    e.respondWith(caches.open(DRAW_CACHE).then(async (c) => {
+      const hit = await c.match(e.request, { ignoreSearch: true });
+      if (hit) return hit;
+      const r = await fetch(e.request);
+      if (r.ok) c.put(e.request, r.clone()).catch(() => {});
+      return r;
+    }).catch(() => Response.error()));
+    return;
+  }
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request).then((r) => {
     // not in the copy (it was dropped): keep what the server gives, so the copy fills itself again
     if (r.ok && FILES.some((f) => u.pathname.endsWith('/' + f.replace(/^\.\//, '')) || (f === './' && u.pathname.endsWith('/')))) {

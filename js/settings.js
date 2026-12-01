@@ -1,5 +1,5 @@
 // Phone-only settings: kept in the phone's own storage (IndexedDB "kv"), never in the library, so the OpenRouter key
-// and the Google sign-in never reach Google Drive, the desktop or any export.
+// and the Google, Microsoft and Dropbox sign-ins never reach Google Drive, OneDrive, Dropbox, the desktop or any export.
 import { kvGet, kvSet, kvDel } from './vfs.js';
 import { CONFIG } from './config.js';
 
@@ -8,20 +8,53 @@ export const setKey = (k, how = 'pasted') => Promise.all([kvSet('openrouter_key'
 export const clearKey = () => Promise.all([kvDel('openrouter_key'), kvDel('openrouter_key_how')]);
 export const keyHow = () => kvGet('openrouter_key_how', '');
 
-/** 'phone' | 'drive' | null (setup not done) */
+/** 'phone' | 'drive' (Google Drive) | 'onedrive' | 'dropbox' | null (setup not done). The cloud ones: storage.js */
 export const storageMode = () => kvGet('storage', null);
 export const driveFolder = () => kvGet('drive_folder', null);   // {id, name, path}
 export const googleClientId = () => kvGet('google_client_id', '') || CONFIG.GOOGLE_CLIENT_ID;
 
-export const theme = () => kvGet('theme', 'system');            // system | light | dark
-export const textSize = () => kvGet('text_size', 'medium');     // small | medium | large
+// The colour schemes: the desktop's nine (otter-20). The phone's old Light and Dark were the browns: Sand and Walnut.
+export const SCHEMES = [
+  ['system', 'Follow the phone (Sand or Walnut)'], ['walnut', 'Walnut (dark brown)'], ['sand', 'Sand (light brown)'],
+  ['dark', 'Dark (grey-blue)'], ['light', 'Light (grey-blue)'], ['contrast', 'High contrast (for low vision)'],
+  ['forest', 'Forest (dark green)'], ['lavender', 'Lavender (light purple)'], ['sky', 'Sky (light blue)'],
+];
+const DARK_SCHEMES = new Set(['walnut', 'dark', 'contrast', 'forest']);
+export const scheme = () => {
+  const s = kvGet('scheme', '');
+  if (SCHEMES.some(([v]) => v === s)) return s;
+  const old = kvGet('theme', 'system');   // before otter-20: system | light | dark (the browns)
+  return old === 'light' ? 'sand' : old === 'dark' ? 'walnut' : 'system';
+};
+export const theme = scheme;
+export const TEXT_SIZES = [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large'], ['xlarge', 'Extra large']];
+export const textSize = () => kvGet('text_size', 'medium');     // small | medium | large | xlarge
 export function applyLook() {
-  const t = theme();
-  const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  let s = scheme();
+  if (s === 'system') s = matchMedia('(prefers-color-scheme: dark)').matches ? 'walnut' : 'sand';
+  document.documentElement.dataset.theme = s;
+  document.documentElement.dataset.dark = DARK_SCHEMES.has(s) ? '1' : '0';
   document.documentElement.dataset.size = textSize();
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = dark ? '#1d1712' : '#f4ede1';
+  if (meta) meta.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#f4ede1';
+}
+// Writing and language, start, chat (otter-20)
+export const SPELL_LANGS = [['', 'As the phone is set'], ['en-GB', 'English (UK)'], ['en-US', 'English (US)'], ['en-ZA', 'English (South Africa)'],
+  ['en-AU', 'English (Australia)'], ['af', 'Afrikaans'], ['nl', 'Dutch'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish']];
+export const spellcheckOn = () => kvGet('spellcheck', 'on') !== 'off';
+export const spellLang = () => kvGet('spell_lang', '');
+// the tools in the / list's Insert group, by kind (lion test round F4): all on unless switched off in Settings
+export const TOOLS = [['math', 'Maths', 'Formulas and symbols, geometry and tariff tables, dictating maths, the maths guide'],
+  ['sci', 'Science', 'Chemistry and physics, the periodic table, molecules, circuits, forces, the science guide'],
+  ['graph', 'Graphs and diagrams', 'Function graphs, motion graphs, flowcharts and timelines'],
+  ['draw', 'Drawing (Excalidraw)', 'Sketches and callouts on photos']];
+export const toolOn = (kind) => kvGet('tools_' + kind, 'on') !== 'off';
+export const startView = () => kvGet('start_view', 'projects');   // projects | last
+export const chatContext = () => { const n = Number(kvGet('chat_context', 6)); return Number.isFinite(n) ? Math.max(0, Math.min(50, Math.round(n))) : 6; };
+/** Reset settings: the look, spelling, start and AI choices; the writing, storage, sign-ins and key stay. */
+export async function resetSettings() {
+  const { kvDel } = await import('./vfs.js');
+  for (const k of ['scheme', 'theme', 'text_size', 'spellcheck', 'spell_lang', 'start_view', 'chat_context', 'chat_model', 'import_model', 'picture_model', 'picture_count', 'tools_math', 'tools_sci', 'tools_graph', 'tools_draw']) await kvDel(k);
 }
 export { kvGet, kvSet };
 

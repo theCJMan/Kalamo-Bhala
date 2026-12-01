@@ -35,11 +35,12 @@ export async function setSelected(pid, rel, on) {
 
 let busy = false;
 /**
- * ctx: { pid, rel, editor, currentText() }
+ * ctx: { pid, rel, editor, currentText(), locked() }
  * Runs `p` on the open document. Resolves when the sheet is closed.
  */
 export async function runPrompt(ctx, p) {
   if (busy) return;
+  if (ctx.locked && ctx.locked()) { toast('This document is locked.'); return; }
   if (!getKey()) { toast('Add your OpenRouter key first: Settings → OpenRouter.', 'error'); return; }
   const st = ai.runSettings(p);
   let userInput = '';
@@ -69,6 +70,7 @@ export async function runPrompt(ctx, p) {
   const copyBtn = button('Copy', async () => { try { await navigator.clipboard.writeText(reply); toast('Copied.'); } catch (e) { toast('Could not copy.', 'error'); } }, 'ghost');
   const insertBtn = button(replaces ? 'Replace' : 'Insert', () => {
     if (!reply.trim()) return;
+    if (ctx.locked && ctx.locked()) { toast('This document is locked.'); return; }   // locked while the reply came
     ed.insertMarkdown(reply);
     finished = true;
     close(true);
@@ -129,11 +131,13 @@ export async function runPrompt(ctx, p) {
   await run.done;
 }
 
-/** A sheet listing prompts (for the selection bar's ✦ AI). */
-export function pickPrompt(title, prompts, onPick) {
+/** A sheet listing prompts (for the selection bar's ✦ AI). extra: Kalamo's own items first ([{label, hint, run}], the text jobs). */
+export function pickPrompt(title, prompts, onPick, extra = []) {
   const s = sheet({
     title,
-    body: h('div', { class: 'action-list' }, prompts.length ? prompts.map((p) => h('button', { type: 'button', class: 'action', onclick: () => { s.close('done'); onPick(p); } },
+    body: h('div', { class: 'action-list' }, extra.map((x) => h('button', { type: 'button', class: 'action job-pick', onclick: () => { s.close('done'); x.run(); } },
+      icon('spark'), h('span', { style: { flex: '1' } }, x.label, x.hint ? h('small', { class: 'muted', style: { display: 'block', fontSize: '.75rem' } }, x.hint) : null))),
+    prompts.length ? prompts.map((p) => h('button', { type: 'button', class: 'action', onclick: () => { s.close('done'); onPick(p); } },
       icon('spark'), h('span', { style: { flex: '1' } }, p.name, h('small', { class: 'muted', style: { display: 'block', fontSize: '.75rem' } }, ai.runSettings(p).model))))
       : h('p', { class: 'muted' }, 'No prompts yet. Add one in Settings → Prompts.')),
   });

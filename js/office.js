@@ -2,6 +2,7 @@
 // desktop's Python readers (kalamo/docimport.py docx_to_md and pptx_to_md, kalamo/moreimport.py xlsx_to_md), so a
 // file comes out as the same Markdown on both. They are ZIP files of XML: the ZIP is read with the browser's own
 // unzip (DecompressionStream) and the XML with DOMParser. Nothing is fetched and nothing runs.
+import { token, tokensToMarkdown } from './footnotes.js';
 
 // ---------- ZIP ----------
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
@@ -106,7 +107,7 @@ export function tableMd(rows0) {
   return [line(full[0]), '| ' + Array(n).fill('---').join(' | ') + ' |', ...full.slice(1).map(line)].join('\n');
 }
 /** Blocks -> Markdown; the items of one list stay together. */
-function joinBlocks(blocks) {
+export function joinBlocks(blocks) {
   const out = [];
   for (const b of blocks) {
     const item = /^\s*(- |1\. )/.test(b);
@@ -115,7 +116,7 @@ function joinBlocks(blocks) {
   }
   return out.map(([b]) => b).join('\n\n').trim() + '\n';
 }
-const stripBold = (t) => t.replace(/\*\*(.*)\*\*/, '$1');
+export const stripBold = (t) => t.replace(/\*\*(.*)\*\*/, '$1');
 
 // ---------- pictures found in a file ----------
 const PIC_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
@@ -206,6 +207,9 @@ export async function docxToMd(buf, pics) {
         if (c.localName === 't') runs.push([c.textContent || '', b, i, s]);
         else if (c.localName === 'tab') runs.push([' ', b, i, s]);
         else if (c.localName === 'br' && c.getAttributeNS(W, 'type') !== 'page') runs.push([' ', b, i, s]);
+        else if (c.localName === 'footnoteReference' || c.localName === 'endnoteReference') {   // B25: a note's mark
+          runs.push([token((c.localName === 'footnoteReference' ? 'fn' : 'en') + (c.getAttributeNS(W, 'id') || '')), false, false, false]);
+        }
       }
       extra += await picture(r);
     }
@@ -263,7 +267,18 @@ export async function docxToMd(buf, pics) {
     } else if (text) blocks.push(escLineStart(text));
     if (pc) blocks.push(pc.trim());
   }
-  return { md: joinBlocks(blocks), warnings: [] };
+  // B25: footnotes and endnotes (word/footnotes.xml, word/endnotes.xml) become Markdown footnotes
+  const notes = {};
+  for (const [part, tag, prefix] of [['word/footnotes.xml', 'footnote', 'fn'], ['word/endnotes.xml', 'endnote', 'en']]) {
+    if (!z.has(part)) continue;
+    for (const fn of all(await xml(z, part), W, tag)) {
+      if (['separator', 'continuationSeparator', 'continuationNotice'].includes(fn.getAttributeNS(W, 'type'))) continue;
+      const parts = [];
+      for (const p of all(fn, W, 'p')) { const t = runsToMd((await paraRuns(p))[0]); if (t) parts.push(t); }
+      notes[prefix + (fn.getAttributeNS(W, 'id') || '')] = parts.join(' ');
+    }
+  }
+  return { md: tokensToMarkdown(joinBlocks(blocks), notes), warnings: [] };
 }
 
 // ---------- PowerPoint (.pptx) ----------
@@ -365,7 +380,7 @@ export async function pptxToMd(buf, pics) {
 }
 
 // ---------- Excel (.xlsx) ----------
-const MAX_ROWS = 2000, MAX_COLS = 50;
+export const MAX_ROWS = 2000, MAX_COLS = 50;
 const BUILTIN_DATES = { 14: 'date', 15: 'date', 16: 'date', 17: 'date', 18: 'time', 19: 'time', 20: 'time', 21: 'time', 22: 'datetime', 45: 'time', 46: 'time', 47: 'time' };
 const BUILTIN_CODES = { 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 9: '0%', 10: '0.00%', 11: '0.00E+00', 37: '#,##0', 38: '#,##0', 39: '#,##0.00', 40: '#,##0.00', 49: '@' };
 const colOf = (ref) => [...(/^[A-Z]+/.exec(ref) || [''])[0]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
@@ -413,7 +428,7 @@ function tidy(grid) {
   if (keep.length > MAX_COLS) { note.push(`${keep.length} columns, of which the first ${MAX_COLS} are here`); rows = rows.map((r) => r.slice(0, MAX_COLS)); }
   return [rows, note.join('; ')];
 }
-function sheetsMd(sheets) {
+export function sheetsMd(sheets) {
   const parts = [], warnings = [];
   const many = sheets.length > 1;
   for (const [name, grid, hidden] of sheets) {
