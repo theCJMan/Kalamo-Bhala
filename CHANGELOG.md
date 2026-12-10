@@ -1,5 +1,15 @@
 # Changes
 
+## 1.13.23 (10 December 2026)
+
+- **Multiple Libraries (Desktop & Phone):** Optional **Multiple Libraries** mode (**Settings → Global → Libraries**, off by default) with a resizable **Libraries Binder** on Desktop and **Libraries pill** on Phone. Every library has 100% isolated settings, appearance, tools, languages, backup folder, Cloud Sync folder, prompts, model collections, and AI keys, with one-click full duplication and a built-in No-Folder-Sharing safety rule.
+- **Unified Two-Way Cloud Sync (Google Drive & OneDrive):** Bidirectional sync across Desktop and Phone ([app.kalamobhala.com](https://app.kalamobhala.com)) with `_CloudSync` folder naming, priority-ordered active-document sync, background multi-library sync, Cloud X ↔ Y handoff prompts, and content-hash lineage fast-forward sync (eliminating unnecessary conflict copies when switching clouds).
+- **Per-Project Sync Status Dots (Desktop & Phone):** Clickable single colour dot per project (**Green** = synced, **Orange** = unsynced changes, **Red** = never synced) that prioritizes and triggers sync (or queues next if sync is busy).
+- **Restore Screen for Safety & Recovery Copies (Desktop):** View, non-destructively restore, or delete `.kalamo/safety` and `.kalamo/recovery` copies directly from the binder.
+- **Direct AI Provider Keys on Phone:** Use OpenAI, Anthropic (Claude), Google (Gemini), and xAI (Grok) keys directly on the phone alongside OpenRouter (kept locally on the phone only).
+- **Chat in a Separate Browser Tab (Desktop):** Pop out Chat into its own browser tab with automatic close/warning on Quit.
+- **Library & Global Settings Concertina + Floating Workspace Polish:** Collapsible **Library** and **Global** Settings sections (with Library-only Reset), floating Settings/Prompts/Models/Gallery windows that auto-refresh on library switch, independent Editor & Right Split Pane Zoom, Table Borders on/off (screen, print/PDF, DOCX/ODT/EPUB), and Windows read-only `.git` fix when emptying project Trash.
+
 ## 1.12.26 (1 December 2026)
 
 - **Desktop & Phone synchronization:** Desktop and mobile companion ([app.kalamobhala.com](https://app.kalamobhala.com)) unified under version 1.12.26.
