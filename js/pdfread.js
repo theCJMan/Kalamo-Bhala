@@ -2,6 +2,9 @@
 // own text becomes Markdown (headings from font sizes, paragraphs, lists; running headers and page numbers left out),
 // the same code as the desktop's fileimport.js. Pages without text (scans) are given back as pictures, so the
 // importer can have them read by the import model or keep them as pictures.
+import { BULLET, esc, escStart, tidyTables, bodyFontSize, headingLevelFn, joinMarkdownBlocks } from './pdf_common.js';
+export { tidyTables };
+
 const V = new URL('../vendor/pdfjs/', import.meta.url).href;
 let pdfjs = null;
 async function load() {
@@ -11,11 +14,6 @@ async function load() {
   }
   return pdfjs;
 }
-
-// bullets, also the private bullet characters Word puts in PDFs; not – or — (dialogue in many novels starts with a dash)
-const BULLET = /^(?:[•▪◦‣∙·●○■□]\s*|-\s+)(?=\S)/;
-const esc = (t) => t.replace(/([\\`*_[\]<>|])/g, '\\$1');
-const escStart = (t) => t.replace(/^(\s*)(#{1,6}\s|>|[-+*]\s|\d+[.)]\s)/, (m, a, b) => a + '\\' + b);
 
 function pageLines(content, viewport) {
   const lines = [];
@@ -38,35 +36,6 @@ function pageLines(content, viewport) {
   return lines.map((l) => ({ ...l, text: l.text.replace(/\s+/g, ' ').trim() }));
 }
 
-/** The AI's tables made safe for the editor (lion-25, the owner's test of 26 Nov 2026: one row with "(2)" after its last |
- * made a whole imported paper show as Markdown text). Text after a row's last | goes under the table; a header with
- * fewer cells than its rows gets empty ones (else the editor drops the extra cells); a blank line before and after. */
-export function tidyTables(md) {
-  const lines = (md || '').split('\n');
-  const isRow = (s) => /^[ \t]*\|/.test(s);
-  const isRule = (s) => /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/.test(s) && s.includes('-');
-  const split = (s) => { const parts = s.trim().split(/(?<!\\)\|/); return { cells: parts.slice(1, parts.length > 2 ? -1 : undefined), after: parts.length > 2 ? parts[parts.length - 1].trim() : '' }; };
-  const out = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (!(isRow(lines[i]) && i + 1 < lines.length && isRule(lines[i + 1]))) { out.push(lines[i]); continue; }
-    let j = i + 2;
-    while (j < lines.length && isRow(lines[j])) j++;
-    const rows = [lines[i], ...lines.slice(i + 2, j)].map(split);
-    const n = Math.max(...rows.map((r) => r.cells.length));
-    const rule = lines[i + 1].trim().replace(/^\||\|$/g, '').split('|');
-    while (rule.length < n) rule.push(' --- ');
-    const head = rows[0].cells.slice();
-    while (head.length < n) head.push(' ');
-    const after = rows.map((r) => r.after).filter(Boolean);
-    if (out.length && out[out.length - 1].trim()) out.push('');
-    out.push(`|${head.join('|')}|`, `|${rule.join('|')}|`, ...rows.slice(1).map((r) => `|${r.cells.join('|')}|`));
-    if (after.length) out.push('', after.join(' '));
-    if (j < lines.length && lines[j].trim()) out.push('');
-    i = j - 1;
-  }
-  return out.join('\n');
-}
-
 function repeatedLines(pages) {
   const count = new Map();
   const key = (t) => t.replace(/\d+/g, '#').toLowerCase();
@@ -84,14 +53,9 @@ function repeatedLines(pages) {
 
 /** Pages into Markdown: the AI's text where it read a page (p.aiText), else the PDF's own; page pictures where kept. */
 export function pagesToMarkdown(all, pages, pictures) {
-  const sizes = [];
-  for (const p of all) for (const l of p.lines) for (let i = 0; i < Math.min(l.text.length, 200); i += 10) sizes.push(Math.round(l.size * 2) / 2);
-  sizes.sort((a, b) => a - b);
-  const body = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 10;
+  const body = bodyFontSize(all);
   const isRepeated = repeatedLines(all);
-  const headingSizes = [...new Set(all.flatMap((p) => p.lines.filter((l) => l.size >= body * 1.15 && l.text.length < 140 && !isRepeated(l, p))
-    .map((l) => Math.round(l.size))))].sort((a, b) => b - a).slice(0, 3);
-  const level = (l) => { const i = headingSizes.indexOf(Math.round(l.size)); return i < 0 ? 0 : i + 1; };
+  const level = headingLevelFn(all, body, isRepeated);
   const out = [];
   for (const p of pages) {
     if (p.aiText != null) { out.push(tidyTables(p.aiText).trim()); if (pictures[p.n]) out.push(pictures[p.n]); continue; }
@@ -115,7 +79,7 @@ export function pagesToMarkdown(all, pages, pictures) {
     flush();
     if (pictures[p.n]) out.push(pictures[p.n]);
   }
-  return out.filter((x) => x && x.trim()).join('\n\n').replace(/(\n- [^\n]*)\n\n(?=- )/g, '$1\n') + '\n';
+  return joinMarkdownBlocks(out.filter((x) => x && x.trim())) + '\n';
 }
 
 /** Open a PDF: {doc, pages: [{n, lines, height, hasImage, scanned}], picture(n) -> JPEG Blob}. stopped() ends early. */

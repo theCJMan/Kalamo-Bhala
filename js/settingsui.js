@@ -6,8 +6,8 @@ import * as ai from './ai.js';
 import * as sync from './sync.js';
 import { provider, providerFor, cloudFolder, takeAfterSignIn } from './storage.js';
 import { CONFIG } from './config.js';
-import { kvSet, kvGet, storageMode, getKey, setKey, clearKey, keyHow, textSize, applyLook, googleClientId, importModel, pictureModel, IMPORT_MODEL, PICTURE_MODEL,
-  SCHEMES, TEXT_SIZES, SPELL_LANGS, scheme, startView, spellcheckOn, spellLang, chatModel, chatContext, resetSettings, TOOLS, toolOn } from './settings.js';
+import { kvSet, kvGet, storageMode, getKey, setKey, clearKey, keyHow, getProviderKey, setProviderKey, clearProviderKey, configuredProviders, textSize, applyLook, googleClientId, importModel, pictureModel, IMPORT_MODEL, PICTURE_MODEL,
+  SCHEMES, TEXT_SIZES, SPELL_LANGS, scheme, startView, multiLibraryOn, spellcheckOn, spellLang, chatModel, chatContext, resetSettings, TOOLS, toolOn } from './settings.js';
 import { startSignIn } from './oauth.js';
 import { chooseCloudFolder, useCloudFolder, OTHER_CLOUDS } from './setup.js';
 import { checkForUpdate } from './update.js';
@@ -67,18 +67,22 @@ async function libraryOrSay(root) {
 // (the phone's Back returns). The groups follow the desktop's Settings where the setting is the same. A choice applies
 // at once (no Save button), as on the desktop.
 const GROUPS = [
-  { id: 'start', icon: 'cloud', name: 'Start & storage', words: 'start storage sync google drive onedrive dropbox account sign out reset folder client id' },
-  { id: 'look', icon: 'grid', name: 'Appearance', words: 'appearance colour color scheme theme dark light walnut sand contrast forest lavender sky text size' },
-  { id: 'writing', icon: 'edit', name: 'Writing and language', words: 'writing language spell check spelling dictionary save saving autosave font size dictation microphone read aloud' },
-  { id: 'ai', icon: 'key', name: 'AI & keys', words: 'ai key openrouter chat model memory prompts collections photos scans pictures picture model' },
-  { id: 'about', icon: 'book', name: 'About & help', words: 'about help version update home screen install guide manual privacy counted goatcounter' },
+  { id: 'folders', section: 'library', icon: 'cloud', name: 'Folders & Reset', words: 'folders storage sync google drive onedrive dropbox account sign out reset folder client id' },
+  { id: 'look', section: 'library', icon: 'grid', name: 'Appearance', words: 'appearance colour color scheme theme dark light walnut sand contrast forest lavender sky text size' },
+  { id: 'writing', section: 'library', icon: 'edit', name: 'Writing and language', words: 'writing language spell check spelling dictionary save saving autosave font size dictation microphone read aloud' },
+  { id: 'ai', section: 'library', icon: 'key', name: 'AI & keys', words: 'ai key openrouter direct provider openai anthropic claude google gemini xai grok chat model memory prompts collections photos scans pictures picture model' },
+  { id: 'start', section: 'global', icon: 'phone', name: 'Start', words: 'start open last project projects page' },
+  { id: 'libraries', section: 'global', icon: 'folder', name: 'Libraries', words: 'libraries multiple library work personal binder switcher' },
+  { id: 'about', section: 'global', icon: 'book', name: 'About & help', words: 'about help version update home screen install guide manual privacy counted goatcounter' },
 ];
 // every setting by name, for the search box: [words shown, group]
 const SEARCH = [
-  ['Start with', 'start'], ['Storage', 'start'], ['Sync now', 'start'], ['Account (sign in or out)', 'start'], ['Google client ID', 'start'], ['Reset settings', 'start'],
+  ['Storage', 'folders'], ['Sync now', 'folders'], ['Account (sign in or out)', 'folders'], ['Google client ID', 'folders'], ['Reset library to defaults', 'folders'],
   ['Colour scheme', 'look'], ['Text size', 'look'],
   ['Spell check', 'writing'], ['Spelling language', 'writing'], ['Saving', 'writing'], ['Fonts', 'writing'], ['Dictation and reading aloud', 'writing'],
-  ['OpenRouter key', 'ai'], ['Chat model', 'ai'], ['Chat memory', 'ai'], ['Prompts', 'ai'], ['Model collections', 'ai'], ['Reading photos and scans', 'ai'], ['Picture model', 'ai'],
+  ['OpenRouter key', 'ai'], ['Direct AI provider keys', 'ai'], ['Chat model', 'ai'], ['Chat memory', 'ai'], ['Prompts', 'ai'], ['Model collections', 'ai'], ['Reading photos and scans', 'ai'], ['Picture model', 'ai'],
+  ['Start with', 'start'],
+  ['Multiple Libraries', 'libraries'],
   ['Check for updates', 'about'], ['Add to the home screen', 'about'], ['User guide', 'about'], ['What Kalamo counts', 'about'], ['Privacy: where the key stays', 'about'],
 ];
 const LANG_NAME = Object.fromEntries(SPELL_LANGS);
@@ -142,20 +146,47 @@ const heading = (text) => h('p', { class: 'group' }, text);
 function summary(id) {
   const P = provider(), st = sync.getStatus(), k = getKey();
   switch (id) {
-    case 'start': return `${P ? P.label : 'On this phone'}${P && st.last ? ` · synced ${new Date(st.last).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''} · starts with ${startView() === 'last' ? 'the last project' : 'Projects'}`;
+    case 'folders': return `${P ? P.label : 'On this phone'}${P && st.last ? ` · synced ${new Date(st.last).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''}`;
     case 'look': return `${(SCHEMES.find(([v]) => v === scheme()) || ['', 'Follow the phone'])[1].replace(/ \(.*\)$/, '')} · ${TEXT_SIZES.find(([v]) => v === textSize())?.[1] || 'Medium'} text`;
     case 'writing': return `Spell check ${spellcheckOn() ? 'on' : 'off'}${spellLang() ? ' · ' + LANG_NAME[spellLang()] : ''}`;
-    case 'ai': return `${k ? 'Key set' : 'No key yet'} · chat: ${chatModel() || 'openrouter/free'}`;
+    case 'ai': {
+      const directN = configuredProviders(Object.keys(ai.getProviders())).length;
+      const keySummary = k ? (directN ? `Key set · ${directN} direct` : 'Key set') : (directN ? `${directN} direct key${directN === 1 ? '' : 's'}` : 'No key yet');
+      return `${keySummary} · chat: ${chatModel() || 'openrouter/free'}`;
+    }
+    case 'start': return `Starts with ${startView() === 'last' ? 'the last project' : 'Projects'}`;
+    case 'libraries': return multiLibraryOn() ? 'Multiple Libraries on' : 'Single library (off)';
     case 'about': return `Version ${CONFIG.VERSION}`;
     default: return '';
   }
 }
 
+const secOpen = { library: true, global: true };
+
 export function mountSettings(root, group) {
   if (group && groupOf(group)) return mountGroup(root, group);
   const q = h('input', { class: 'field-input set-search', type: 'search', placeholder: 'Search settings', 'aria-label': 'Search settings', autocomplete: 'off', enterkeyhint: 'search' });
-  const rows = h('div', { class: 'list set-groups' }, ...GROUPS.map((g) => h('button', { type: 'button', class: 'item set-group', dataset: { group: g.id }, onclick: () => go(`#/settings/${g.id}`) },
-    icon(g.icon), h('div', { class: 't' }, h('b', {}, g.name), h('span', {}, summary(g.id))), icon('chevron'))));
+  const makeGroupBtn = (g) => h('button', { type: 'button', class: 'item set-group', dataset: { group: g.id }, onclick: () => go(`#/settings/${g.id}`) },
+    icon(g.icon), h('div', { class: 't' }, h('b', {}, g.name), h('span', {}, summary(g.id))), icon('chevron'));
+  const makeConcertina = (secKey, label) => {
+    const body = h('div', { class: `list set-sec-body${secOpen[secKey] ? '' : ' hidden'}` },
+      ...GROUPS.filter((g) => g.section === secKey).map(makeGroupBtn));
+    const btn = h('button', {
+      type: 'button',
+      class: `set-sec-toggle${secOpen[secKey] ? ' open' : ''}`,
+      'aria-expanded': String(secOpen[secKey]),
+      onclick: () => {
+        secOpen[secKey] = !secOpen[secKey];
+        btn.classList.toggle('open', secOpen[secKey]);
+        btn.setAttribute('aria-expanded', String(secOpen[secKey]));
+        body.classList.toggle('hidden', !secOpen[secKey]);
+      },
+    }, label);
+    return h('div', { class: 'set-sec', dataset: { section: secKey } }, btn, body);
+  };
+  const rows = h('div', { class: 'set-groups' },
+    makeConcertina('library', 'Library'),
+    makeConcertina('global', 'Global'));
   const found = h('div', { class: 'list set-found', hidden: true });
   q.addEventListener('input', () => {
     const t = q.value.trim().toLowerCase();
@@ -177,18 +208,28 @@ function mountGroup(root, id) {
   const g = groupOf(id);
   const again = () => mountGroup(root, id);
   let body = [];
-  if (id === 'start') {
+  if (id === 'folders') {
     const S = startStorage(root, again);
     body = [
-      heading('Start'),
-      list(choiceRow('Start with', [['projects', 'The Projects page'], ['last', 'The project that was open last time']], startView(), (v) => kvSet('start_view', v),
-        'What you see when you open Kalamo.')),
-      heading('Library'), S.rows,
+      heading('Storage & Cloud Sync'), S.rows,
       heading('Reset'),
       list(h('button', { type: 'button', class: 'item set-danger', onclick: async () => {
-        if (!(await confirmSheet('Reset the settings?', 'The look, spelling, start and AI choices go back to how Kalamo starts. Your writing, the storage, the sign-ins and the OpenRouter key stay.', { ok: 'Reset', danger: true }))) return;
-        await resetSettings(); applyLook(); toast('Settings reset.'); again();
-      } }, h('div', { class: 't' }, h('b', {}, 'Reset settings'), h('span', {}, 'Your writing, storage and key stay.')))),
+        if (!(await confirmSheet('Reset library settings to defaults?', 'The look, spelling, tools and AI choices for this library go back to how Kalamo starts. Global settings, your writing, storage, sign-ins and API keys stay.', { ok: 'Reset', danger: true }))) return;
+        await resetSettings(); applyLook(); toast('Library settings reset.'); again();
+      } }, h('div', { class: 't' }, h('b', {}, 'Reset library to defaults'), h('span', {}, 'Global settings, writing, storage and keys stay.')))),
+    ];
+  } else if (id === 'start') {
+    body = [
+      heading('Start'),
+      list(
+        choiceRow('Start with', [['projects', 'The Projects page'], ['last', 'The project that was open last time']], startView(), (v) => kvSet('start_view', v),
+          'What you see when you open Kalamo.')),
+    ];
+  } else if (id === 'libraries') {
+    body = [
+      heading('Libraries'),
+      list(
+        switchRow('Multiple Libraries', 'Enable managing separate libraries (e.g. Work & Personal) from the Projects page. Each library keeps its own settings, tools, AI keys, and Cloud Sync folder.', multiLibraryOn(), (v) => kvSet('multi_library', v ? 'on' : 'off'))),
     ];
   } else if (id === 'look') {
     body = [
@@ -207,9 +248,9 @@ function mountGroup(root, id) {
       heading('Spelling'),
       list(switchRow('Spell check while typing', 'Your keyboard\'s own dictionary underlines words it does not know.', spellcheckOn(), (v) => kvSet('spellcheck', v ? 'on' : 'off')),
         choiceRow('Spelling language', SPELL_LANGS, spellLang(), (v) => kvSet('spell_lang', v), 'Tells the phone which language the writing is in. The keyboard\'s own language setting also counts.'),
-        // otter-32 (owner's test, 24 Nov 2026: "Spell checker seems not to work on the phone"): on Android the red lines
+        // otter-32 (owner's test, 24 Nov 2026: "Spell checker seems not to work on the phone"): the red lines
         // come from the phone's own spell checker, which Kalamo can only ask for
-        infoRow('No red lines under wrong words?', 'Android draws them with its own spell checker, which may be off. Switch it on in the phone\'s Settings → System → Languages & input (or Keyboard) → Spell checker, and in Gboard → Settings → Text correction → Spell check.')),
+        infoRow('No red lines under wrong words?', 'Your phone draws them with its own spell checker, which may be off. On Android: Settings → System → Languages & input (or Keyboard) → Spell checker (and in Gboard → Settings → Text correction → Spell check). On iPhone/iPad: Settings → General → Keyboard → Check Spelling.')),
       // otter-26 (owner's test, 25 Nov 2026: "Still NOT working"): a plain box to try the phone's spell checker in, so
       // it is clear whether the phone draws red lines at all (then it is Kalamo's editor) or not (then it is switched off)
       h('div', { class: 'set-pad spell-try-box' },
@@ -232,9 +273,26 @@ function mountGroup(root, id) {
     ];
   } else if (id === 'ai') {
     const k = getKey();
+    const directHost = h('div', { class: 'direct-providers' });
+    const renderDirect = () => {
+      const provs = ai.getProviders();
+      const rows = Object.entries(provs).map(([pid, info]) => {
+        const pk = getProviderKey(pid);
+        const sub = pk ? (pk.length > 6 ? `Saved · …${pk.slice(-4)}` : 'Saved') : (info.hint ? `Not set · ${info.hint}` : 'Not set');
+        return item(info.name || pid, sub, () => providerKeySheet(root, pid, info, renderDirect));
+      });
+      directHost.replaceChildren(
+        heading('Direct AI provider keys'),
+        list(...rows),
+        h('p', { class: 'note set-pad' }, 'Keys stay only on this phone (never synced to Google Drive, OneDrive, Dropbox or exported). Some providers may restrict direct browser CORS requests from a phone; if one does, use OpenRouter instead.'),
+      );
+    };
+    renderDirect();
+    ai.loadData().then(() => { if (directHost.isConnected) renderDirect(); }).catch(() => {});
     body = [
       heading('Key'),
       list(item('OpenRouter key', k ? `${keyHow() === 'signed-in' ? 'Signed in' : 'Pasted'} · …${k.slice(-4)}` : 'No key yet', () => keySheet(root, again))),
+      directHost,
       heading('Chat'),
       list(item('Chat model', chatModel() || 'openrouter/free (OpenRouter picks a free model)', () => modelSetting(root, 'chat_model', 'Chat model', 'openrouter/free',
         'The model a new chat starts with. You can still change it in each chat.', null, again)),
@@ -255,9 +313,9 @@ function mountGroup(root, id) {
       list(item('Check for updates', `Version ${CONFIG.VERSION}`, () => checkForUpdate(true), icon('sync'))),
       heading('Home screen'),
       list(installed ? infoRow('On your home screen', 'Kalamo opens from its own icon, like an app.')
-        : item('Add to the home screen', window.__kalamoInstall ? 'Kalamo gets its own icon and opens like an app.' : 'In Chrome: ⋮ (top right) → Add to Home screen.', async () => {
+        : item('Add to the home screen', window.__kalamoInstall ? 'Kalamo gets its own icon and opens like an app.' : 'In Chrome (Android): ⋮ → Add to Home screen. In Safari (iPhone/iPad): Share → Add to Home Screen.', async () => {
           const ev = window.__kalamoInstall;
-          if (!ev) { toast('In Chrome tap ⋮ (top right), then Add to Home screen.'); return; }
+          if (!ev) { toast('In Chrome tap ⋮ → Add to Home screen; in Safari tap Share → Add to Home Screen.'); return; }
           ev.prompt(); try { await ev.userChoice; } catch (e) { /* closed */ } window.__kalamoInstall = null; again();
         }, icon('plus'))),
       heading('Help'),
@@ -269,22 +327,22 @@ function mountGroup(root, id) {
   }
   page(root, g.name, '#/settings', ...body);
   // back from Microsoft's or Dropbox's sign-in that was started from Storage: carry on with the folder chooser
-  if (id === 'start') {
+  if (id === 'folders') {
     const after = takeAfterSignIn();
     if (after.startsWith('choose:') && providerFor(after.slice(7))?.signedIn()) startStorage(root, again).pickFolder(providerFor(after.slice(7)));
   }
 }
 
-// Storage, Sync now and the account (the Start & storage page), and the sign-in that returns here
-function startStorage(root, again = () => mountGroup(root, 'start')) {
+// Storage, Sync now and the account (the Folders & Reset page), and the sign-in that returns here
+function startStorage(root, again = () => mountGroup(root, 'folders')) {
   const mode = storageMode();
   const P = provider();
   const f = cloudFolder();
   const st = sync.getStatus();
-  const back = { returnTo: '#/settings/start' };
+  const back = { returnTo: '#/settings/folders' };
   async function pickFolder(Q, s) {
     try {
-      if (!Q.signedIn()) await Q.signIn({ returnTo: '#/settings/start', then: `choose:${Q.key}` });
+      if (!Q.signedIn()) await Q.signIn({ returnTo: '#/settings/folders', then: `choose:${Q.key}` });
       const nf = await chooseCloudFolder(Q);
       if (!nf) return;
       if (s) s.close('done');
@@ -292,7 +350,50 @@ function startStorage(root, again = () => mountGroup(root, 'start')) {
       again();
     } catch (e) { toast(e.message, 'error'); }
   }
+  async function switchSavedFolder(Q, savedF, s) {
+    try {
+      if (!Q.signedIn()) await Q.signIn({ returnTo: '#/settings/folders', then: `choose:${Q.key}` });
+      if (s) s.close('done');
+      await useCloudFolder(Q, savedF);
+      again();
+    } catch (e) { toast(e.message, 'error'); }
+  }
   function storageSheet() {
+    const busy = sync.isRunning() && P;
+    const busyOther = (Q) => busy && Q.key !== P.key;
+    const cloudChoice = (Q) => {
+      const locked = busyOther(Q);
+      const savedF = kvGet(Q.folderKey, null);
+      const hasSaved = !!(savedF && savedF.id);
+      const isCur = mode === Q.key;
+      const canUse = Q.configured() && !locked;
+      const mainBtn = h('button', {
+        type: 'button',
+        class: `choice${isCur ? ' picked' : ''}`,
+        disabled: !canUse,
+        onclick: () => {
+          if (!canUse) return;
+          if (!isCur && hasSaved) switchSavedFolder(Q, savedF, s);
+          else pickFolder(Q, s);
+        },
+      },
+      icon('cloud'),
+      h('div', {},
+        h('b', {}, isCur ? `${Q.label}: active (${savedF?.name || 'choose folder'})`
+          : hasSaved ? `${Q.label} · ${savedF.name}`
+            : Q.label),
+        h('span', {}, locked ? `${Q.label} syncing is unavailable until ${P.label} syncing is done.`
+          : !Q.configured() ? 'Coming soon.'
+            : isCur ? 'Tap to choose another folder.'
+              : hasSaved ? 'One tap to switch back to this saved folder.'
+                : `Shared with your desktop through ${Q.label}. What is on this phone is added to the folder; nothing is deleted.`)));
+      if (canUse && hasSaved && !isCur) {
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+          mainBtn,
+          h('button', { type: 'button', class: 'btn ghost', style: { alignSelf: 'flex-end', fontSize: '.8rem', padding: '4px 10px' }, onclick: () => pickFolder(Q, s) }, `Change ${Q.short} folder…`));
+      }
+      return mainBtn;
+    };
     const s = sheet({
       title: 'Storage',
       body: h('div', {},
@@ -302,11 +403,8 @@ function startStorage(root, again = () => mountGroup(root, 'start')) {
           if (!ok) return;
           await kvSet('storage', 'phone'); s.close('done'); again();
         } }, icon('phone'), h('div', {}, h('b', {}, 'On this phone'), h('span', {}, 'Private to this phone.'))),
-        h('button', { type: 'button', class: `choice${mode === 'drive' ? ' picked' : ''}`, onclick: () => pickFolder(providerFor('drive'), s) },
-          icon('cloud'), h('div', {}, h('b', {}, mode === 'drive' ? 'Google Drive: choose another folder' : 'Google Drive'), h('span', {}, 'Shared with your desktop. What is on this phone is added to the folder; nothing is deleted.'))),
-        ...OTHER_CLOUDS.map(providerFor).map((Q) => h('button', { type: 'button', class: `choice${mode === Q.key ? ' picked' : ''}`, disabled: !Q.configured(), onclick: () => { if (Q.configured()) pickFolder(Q, s); } },
-          icon('cloud'), h('div', {}, h('b', {}, mode === Q.key ? `${Q.label}: choose another folder` : Q.label),
-            h('span', {}, Q.configured() ? `Shared with your desktop through the ${Q.label} folder on your PC. What is on this phone is added to the folder; nothing is deleted.` : 'Coming soon.')))),
+        cloudChoice(providerFor('drive')),
+        ...OTHER_CLOUDS.map(providerFor).map(cloudChoice),
         h('label', { class: 'field-label' }, 'Google client ID'),
         h('input', { class: 'field-input', type: 'text', value: kvGet('google_client_id', ''), placeholder: CONFIG.GOOGLE_CLIENT_ID || '…apps.googleusercontent.com', 'aria-label': 'Google client ID', autocomplete: 'off',
           onchange: (e) => kvSet('google_client_id', e.target.value.trim()) }),
@@ -349,6 +447,61 @@ function keySheet(root, again = () => mountGroup(root, 'ai')) {
       button('Sign in', () => startSignIn('#/settings/ai'), 'primary'),
     ],
   });
+}
+
+function providerKeySheet(root, pid, info, onDone) {
+  const name = info?.name || pid;
+  const pk = getProviderKey(pid);
+  const input = h('input', {
+    id: `provider-key-${pid}`,
+    class: 'field-input',
+    type: 'password',
+    value: pk,
+    placeholder: info?.hint || '',
+    'aria-label': `${name} API key`,
+    autocomplete: 'off',
+  });
+  const status = h('p', { class: 'note', role: 'status', 'aria-live': 'polite' }, pk ? 'A key is saved on this phone.' : 'No key saved yet.');
+  const setStatus = (msg, ok = null) => {
+    status.textContent = msg;
+    status.style.color = ok === true ? 'var(--ok)' : ok === false ? 'var(--danger)' : '';
+  };
+  let testBtn;
+  const s = sheet({
+    title: name,
+    body: h('div', {},
+      h('label', { class: 'field-label', for: `provider-key-${pid}` }, 'API key'),
+      input,
+      info?.keys_url ? h('p', { class: 'note' }, 'Get a key: ', h('a', { href: info.keys_url, target: '_blank', rel: 'noopener' }, info.keys_url)) : null,
+      status,
+      h('p', { class: 'note' }, 'Keys stay only on this phone (never synced or exported). Some providers may restrict direct browser CORS requests; if one does, use OpenRouter instead.')),
+    actions: [
+      button('Clear', async () => {
+        await clearProviderKey(pid);
+        input.value = '';
+        setStatus('Key cleared.');
+        toast(`${name} key removed.`);
+        if (onDone) onDone();
+      }, 'ghost'),
+      (testBtn = button('Test', async () => {
+        testBtn.disabled = true;
+        setStatus('Testing…');
+        const res = await ai.testProviderKey(pid, input.value.trim());
+        testBtn.disabled = false;
+        setStatus(res.message, res.ok);
+        toast(res.message, res.ok ? '' : 'error');
+      })),
+      button('Save', async () => {
+        const v = input.value.trim();
+        if (!v) { setStatus('Paste an API key first, or tap Clear to remove.', false); return; }
+        await setProviderKey(pid, v);
+        toast(`${name} key saved.`);
+        s.close('done');
+        if (onDone) onDone();
+      }, 'primary'),
+    ],
+  });
+  setTimeout(() => input.focus(), 60);
 }
 
 // ---------- prompts ----------

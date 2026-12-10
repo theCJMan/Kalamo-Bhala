@@ -1,14 +1,14 @@
 // Start-up and screens. Routes: #/ projects · #/write/<project> · #/settings[/prompts|/prompt/<id>|/collections|
 // /collection/<id>] · #/setup[/<step>]
 import * as fs from './vfs.js';
-import { closeAllSheets, toast, debounce, setScreenBack, startHistory, navigate, runLeave } from './util.js';
-import { applyLook, storageMode, kvGet, startView } from './settings.js';
+import { closeAllSheets, toast, debounce, setScreenBack, startHistory, navigate, runLeave, sheet, button, h, go } from './util.js';
+import { applyLook, storageMode, kvGet, kvSet, startView } from './settings.js';
 import { finishSignIn } from './oauth.js';
 import * as sync from './sync.js';
 import { isCloud, provider, setAfterSignIn, PROVIDERS } from './storage.js';
 import { mountProjects } from './projects.js';
 import { mountWrite, unmountWrite, flushWrite } from './write.js';
-import { mountSetup } from './setup.js';
+import { mountSetup, useCloudFolder } from './setup.js';
 import { mountSettings, mountPrompts, mountPrompt, mountCollections, mountCollection } from './settingsui.js';
 import { startUpdates } from './update.js';
 import * as ai from './ai.js';
@@ -58,11 +58,19 @@ async function boot() {
   // coming back from a storage sign-in that left the page (Microsoft for OneDrive, Dropbox) or OpenRouter's: the
   // storage ones are looked at first (each knows its own state), OpenRouter's last
   let back = null;
+  let authFail = null;
   for (const P of Object.values(PROVIDERS)) {
     if (!P.finishSignIn) continue;
     back = await P.finishSignIn();
     if (!back) continue;
-    if (back.ok) setAfterSignIn(back.then); else toast(back.message, 'error');
+    if (back.ok) {
+      await kvSet('last_cloud_error', null);
+      setAfterSignIn(back.then);
+    } else {
+      await kvSet('last_cloud_error', { provider: P.key, label: P.label, message: back.message, at: Date.now() });
+      toast(back.message, 'error');
+      if (!/cancelled/i.test(back.message || '')) authFail = { P, message: back.message, returnTo: back.returnTo, then: back.then };
+    }
     if (back.ok && !back.then) toast(`Signed in to ${P.label}.`);
     break;
   }
@@ -74,8 +82,44 @@ async function boot() {
     if (last && fs.exists(last)) history.replaceState(null, '', '#/write/' + encodeURIComponent(last));
   }
   startHistory(route);
+  if (authFail) {
+    const { P, message, returnTo, then } = authFail;
+    const s = sheet({
+      title: `${P.label} sign-in error`,
+      body: h('p', { class: 'note', style: { color: 'var(--danger)', whiteSpace: 'pre-wrap' } }, message),
+      actions: [
+        button('Try again', () => { s.close('done'); P.signIn({ returnTo: returnTo || '#/settings/folders', then: then || `choose:${P.key}` }); }, 'primary'),
+        button('Close', () => s.close('done'), 'ghost'),
+      ],
+    });
+  }
   startUpdates();
   startStats();
+  // Pre-sync mismatch prompt: shown whenever syncOnce pauses for a cloud handoff or newer other cloud
+  let mismatchOpen = false;
+  window.addEventListener('kalamo:cloud-mismatch', (ev) => {
+    const m = ev.detail;
+    if (!m || mismatchOpen) return;
+    mismatchOpen = true;
+    const X = m.latest.provider.label, Y = m.current.label;
+    const folderHint = m.latest.folderName ? ` (${m.latest.folderName})` : '';
+    const msg = m.reason === 'moved'
+      ? `Another device moved this library to ${X}${folderHint}. Syncing on ${Y} is paused to prevent duplicate/conflict files.`
+      : `Latest sync was on ${X}, while this phone is set to ${Y}. Syncing on ${Y} is paused to prevent duplicate/conflict files.`;
+    const primaryAction = m.latest.configured && m.latest.folder
+      ? button(`Yes — switch to ${X}`, async () => { mismatchOpen = false; s.close('done'); await useCloudFolder(m.latest.provider, m.latest.folder); }, 'primary')
+      : button(`Set up ${X} in Settings`, () => { mismatchOpen = false; s.close('done'); go('#/settings/folders'); }, 'primary');
+    const s = sheet({
+      title: 'Cloud Sync Provider Changed',
+      body: h('p', { class: 'note' }, msg),
+      actions: [
+        primaryAction,
+        button(`No — keep ${Y} anyway`, () => { mismatchOpen = false; s.close('done'); sync.dismissMismatch(); runSync(); }, 'ghost'),
+        button('Open Settings', () => { mismatchOpen = false; s.close('done'); go('#/settings/folders'); }, 'ghost'),
+      ],
+    });
+  });
+
   // sync: at start, when back online, when the app comes back to the front, every few minutes, and before it hides
   if (isCloud()) runSync();
   addEventListener('online', () => runSync());

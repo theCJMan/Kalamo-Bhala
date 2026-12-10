@@ -2,6 +2,7 @@
 // Insert puts it at the cursor (or in place of the selection for prompts that work on the selection); Discard and
 // Back throw it away only after asking once a reply is there. Stop aborts the request at once.
 import { h, icon, sheet, button, toast, confirmSheet, varHints } from './util.js';
+import { readAloud } from './readaloud.js';
 import * as ai from './ai.js';
 import * as fs from './vfs.js';
 import { getKey } from './settings.js';
@@ -41,8 +42,8 @@ let busy = false;
 export async function runPrompt(ctx, p) {
   if (busy) return;
   if (ctx.locked && ctx.locked()) { toast('This document is locked.'); return; }
-  if (!getKey()) { toast('Add your OpenRouter key first: Settings → OpenRouter.', 'error'); return; }
   const st = ai.runSettings(p);
+  if (!ai.hasKeyFor(st.model)) { toast('Add your AI API key first: Settings → AI & keys.', 'error'); return; }
   let userInput = '';
   if (ai.usesVar(p, 'user_input')) { userInput = await askInput(p); if (userInput == null) return; }
   const ed = ctx.editor;
@@ -66,8 +67,9 @@ export async function runPrompt(ctx, p) {
   const costEl = h('p', { class: 'reply-cost' }, est.known ? `Estimated: up to ${ai.money(est.max)}` : 'Price unknown for this model: the cost is shown after the reply.');
   const meta = h('div', { class: 'reply-meta' }, h('b', {}, p.name), h('span', {}, st.model), provEl);
   const stopBtn = button([icon('stop'), 'Stop'], () => { if (run) run.stop(); }, 'danger');
-  const discardBtn = button('Discard', () => close(), 'ghost');
-  const copyBtn = button('Copy', async () => { try { await navigator.clipboard.writeText(reply); toast('Copied.'); } catch (e) { toast('Could not copy.', 'error'); } }, 'ghost');
+  const discardBtn = button(icon('discard'), () => close(), 'ghost reply-discard', { 'aria-label': 'Discard', title: 'Discard' });
+  const copyBtn = button(icon('copy'), async () => { try { await navigator.clipboard.writeText(reply); toast('Copied.'); } catch (e) { toast('Could not copy.', 'error'); } }, 'ghost reply-copy', { 'aria-label': 'Copy', title: 'Copy' });
+  const readBtn = button(icon('speaker'), () => { if (reply.trim()) readAloud(reply, { title: p.name }); }, 'ghost reply-read', { 'aria-label': 'Read aloud', title: 'Read aloud' });
   const insertBtn = button(replaces ? 'Replace' : 'Insert', () => {
     if (!reply.trim()) return;
     if (ctx.locked && ctx.locked()) { toast('This document is locked.'); return; }   // locked while the reply came
@@ -77,10 +79,10 @@ export async function runPrompt(ctx, p) {
     setTimeout(() => ed.focus(), 250);   // back to writing, right after the inserted text
     toast(replaces ? 'Replaced. Undo with the keyboard if needed.' : 'Inserted.');
   }, 'primary');
-  [discardBtn, copyBtn, insertBtn].forEach((b) => b.classList.add('hidden'));
+  [discardBtn, copyBtn, readBtn, insertBtn].forEach((b) => b.classList.add('hidden'));
 
   const s = sheet({ title: '', cls: 'reply', body: h('div', {}, meta, textEl, warnEl, costEl),
-    actions: [stopBtn, discardBtn, copyBtn, insertBtn],
+    actions: [stopBtn, discardBtn, copyBtn, readBtn, insertBtn],
     guard: () => { if (finished || !reply.trim()) return true; close(); return false; },
     onClose: () => { if (run && !finished) run.stop(); busy = false; } });
   // Back or the shade: ask before throwing a finished reply away
@@ -125,7 +127,7 @@ export async function runPrompt(ctx, p) {
       costEl.textContent = bits.join(' · ');
       stopBtn.classList.add('hidden');
       discardBtn.classList.remove('hidden');
-      if (reply.trim()) { copyBtn.classList.remove('hidden'); insertBtn.classList.remove('hidden'); }
+      if (reply.trim()) { copyBtn.classList.remove('hidden'); readBtn.classList.remove('hidden'); insertBtn.classList.remove('hidden'); }
     }
   });
   await run.done;

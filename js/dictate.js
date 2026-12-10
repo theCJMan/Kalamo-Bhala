@@ -38,7 +38,7 @@ export function openDictation(onPick, opts = {}) {
   function paint() {
     for (const [k, b] of Object.entries(tabs)) { b.classList.toggle('on', k === subject); b.setAttribute('aria-selected', String(k === subject)); }
     hint.textContent = HINTS[subject];
-    aiBtn.classList.toggle('hidden', !navigator.onLine || !getKey());
+    aiBtn.classList.toggle('hidden', !navigator.onLine || !ai.hasKeyFor(formulaModel()));
   }
   let seq = 0;
   async function draw() {
@@ -93,7 +93,7 @@ export function openDictation(onPick, opts = {}) {
   async function convertAi() {
     const spoken = words.value.trim();
     if (!spoken) { toast('Say or type the formula first.'); return; }
-    if (!navigator.onLine || !getKey()) { toast('The AI needs the internet and your OpenRouter key.', 'error'); return; }
+    if (!navigator.onLine || !ai.hasKeyFor(formulaModel())) { toast('The AI needs the internet and an AI API key (Settings → AI & keys).', 'error'); return; }
     const model = formulaModel();
     const messages = aiFormulaMessages(spoken, subject);
     let info = null;

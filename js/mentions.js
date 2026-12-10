@@ -10,58 +10,21 @@
 import { h } from './util.js';
 import * as fs from './vfs.js';
 import * as L from './library.js';
+import {
+  stripDocExt, sortProjects, projectCandidate, treeCandidates,
+  findRefs, unknownRefs, collectTreeFiles, filterCandidates,
+  applyMentionPick, isMentionTrigger, isMentionQueryValid,
+} from './mentions_core.js';
 
-const strip = (p) => p.replace(/\.(md|txt)$/i, '');
+export { findRefs, unknownRefs };
 
 /** All things that can be referenced: the open project first, then the other projects on this phone. */
 export function loadCandidates(currentPid) {
   const out = [];
-  const projects = L.listProjects().filter((p) => p.local)
-    .sort((a, b) => (a.id === currentPid ? -1 : b.id === currentPid ? 1 : a.title.localeCompare(b.title)));
+  const projects = sortProjects(L.listProjects().filter((p) => p.local), currentPid);
   for (const p of projects) {
-    const here = p.id === currentPid;
-    out.push({ label: '@' + p.id, project: p.id, path: '', type: 'project', words: p.words, here });
-    const walk = (kids) => {
-      for (const c of kids || []) {
-        const rel = strip(c.path);
-        const type = c.type === 'folder' ? 'folder' : 'file';
-        if (here) out.push({ label: '@/' + rel, project: p.id, path: c.path, type, words: c.words, here });
-        out.push({ label: `@${p.id}/${rel}`, project: p.id, path: c.path, type, words: c.words, here: false, other: here });
-        if (c.type === 'folder') walk(c.children);
-      }
-    };
-    walk(L.tree(p.id).children);
-  }
-  return out;
-}
-
-/** The references in a message: at every "@" (at the start or after a space or bracket), the longest known name. */
-export function findRefs(text, candidates) {
-  const refs = [];
-  const seen = new Set();
-  const lower = text.toLowerCase();
-  const sorted = [...candidates].sort((a, b) => b.label.length - a.label.length);
-  for (let i = text.indexOf('@'); i >= 0; i = text.indexOf('@', i + 1)) {
-    if (i > 0 && !/[\s([{"'“‘]/.test(text[i - 1])) continue;
-    const hit = sorted.find((c) => lower.startsWith(c.label.toLowerCase(), i) && !/[\p{L}\p{N}_]/u.test(text[i + c.label.length] || ''));
-    if (!hit) continue;
-    const key = hit.project + '\u0000' + hit.path;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    refs.push({ project: hit.project, path: hit.path, type: hit.type, label: text.substr(i, hit.label.length) });
-  }
-  return refs;
-}
-
-/** "@/…" or "@Something" that matched nothing: reported before sending. */
-export function unknownRefs(text, refs) {
-  const found = refs.map((r) => r.label.toLowerCase());
-  const out = [];
-  const re = /(^|[\s([{"'“‘])(@\/[^\s,;:!?)]*|@[\p{L}\p{N}][^\s,;:!?)]*)/gu;
-  let m;
-  while ((m = re.exec(text))) {
-    const token = m[2];
-    if (!found.some((f) => token.toLowerCase().startsWith(f) || f.startsWith(token.toLowerCase()))) out.push(token);
+    out.push(projectCandidate(p, currentPid));
+    out.push(...treeCandidates(p, L.tree(p.id).children, currentPid));
   }
   return out;
 }
@@ -77,18 +40,14 @@ export function expandRefs(refs, live = () => null) {
     const key = project + '\u0000' + path;
     if (seen.has(key)) return;
     seen.add(key);
-    const name = `${project}/${strip(path)}`;
+    const name = `${project}/${stripDocExt(path)}`;
     const text = live(project, path) ?? L.readDoc(project, path);
     docs.push({ name, text: text != null ? text : '(not on this phone: open the project on the phone once to bring it here)' });
   };
   for (const r of refs || []) {
     if (r.type === 'file') { add(r.project, r.path); continue; }
-    if (!fs.isFolder(r.project) || !fs.exists(r.project)) { docs.push({ name: r.project + (r.path ? '/' + strip(r.path) : ''), text: '(not on this phone)' }); continue; }
-    const tree = L.tree(r.project);
-    const find = (kids) => { for (const c of kids || []) { if (c.path === r.path) return c; const x = find(c.children); if (x) return x; } return null; };
-    const start = r.type === 'project' ? { children: tree.children } : find(tree.children);
-    const walk = (n) => { for (const c of n.children || []) { if (c.type === 'file') add(r.project, c.path); else walk(c); } };
-    if (start) walk(start);
+    if (!fs.isFolder(r.project) || !fs.exists(r.project)) { docs.push({ name: r.project + (r.path ? '/' + stripDocExt(r.path) : ''), text: '(not on this phone)' }); continue; }
+    for (const p of collectTreeFiles(L.tree(r.project), r)) add(r.project, p);
   }
   return docs;
 }
@@ -101,9 +60,7 @@ export function mentionList(field, getPid) {
   const hide = () => { box.classList.add('hidden'); start = -1; };
   const query = () => (start < 0 ? '' : field.value.slice(start, field.selectionStart));
   function draw() {
-    const q = query().toLowerCase();
-    const words = q.replace(/^@\/?/, '').split(/\s+/).filter(Boolean);
-    const items = cands.filter((c) => !c.other && (q === '@' || q === '@/' ? true : words.every((w) => c.label.toLowerCase().includes(w)))).slice(0, 60);
+    const items = filterCandidates(cands, query());
     box.replaceChildren(...(items.length ? items.map((c) => h('button', { type: 'button', role: 'option',
       onpointerdown: (e) => e.preventDefault(),   // keeps the keyboard and the cursor in the text box
       onclick: () => pick(c) }, h('b', {}, c.label),
@@ -116,11 +73,8 @@ export function mentionList(field, getPid) {
     box.classList.remove('hidden');
   }
   function pick(c) {
-    const before = field.value.slice(0, start);
-    const after = field.value.slice(field.selectionStart);
-    const ins = c.label + (c.type === 'folder' ? '/' : ' ');
-    field.value = before + ins + after.replace(/^\s+/, (s) => (c.type === 'folder' ? '' : s.slice(1)));
-    const pos = before.length + ins.length;
+    const { value, pos } = applyMentionPick(field.value, start, field.selectionStart, c);
+    field.value = value;
     field.setSelectionRange(pos, pos);
     field.focus();
     field.dispatchEvent(new Event('input', { bubbles: true }));
@@ -132,10 +86,10 @@ export function mentionList(field, getPid) {
     const v = field.value;
     if (start >= 0) {
       const q = v.slice(start, pos);
-      if (pos <= start || !q.startsWith('@') || /\s\s|\n/.test(q)) hide(); else draw();
+      if (pos <= start || !isMentionQueryValid(q)) hide(); else draw();
       return;
     }
-    if (v[pos - 1] === '@' && (pos === 1 || /[\s([{"'“‘]/.test(v[pos - 2]))) {
+    if (isMentionTrigger(v, pos)) {
       start = pos - 1;
       cands = loadCandidates(getPid());
       draw();

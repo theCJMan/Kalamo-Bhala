@@ -312,8 +312,8 @@ export function spokenToLatexOffline(spoken) {
   let s = String(spoken || '').toLowerCase().trim();
   if (!s) return '';
 
-  // Accelerate and parse via WebAssembly core engine if available
-  if (typeof window !== 'undefined' && window.KalamoWasm && window.KalamoWasm.ready) {
+  // Accelerate and parse via WebAssembly core engine if available (requires fixed parser >= v1.12.26 / 11226)
+  if (typeof window !== 'undefined' && window.KalamoWasm && window.KalamoWasm.ready && window.KalamoWasm.version >= 11226) {
     try {
       const wasmParsed = window.KalamoWasm.parseMathVoice(s);
       if (wasmParsed) s = wasmParsed;
@@ -352,6 +352,10 @@ export function spokenToLatexOffline(spoken) {
   s = s.replace(/\b(?:the\s+)?square\s+root\s+of\s+([a-zA-Z0-9+\-*/^()]+)/g, '\\sqrt{$1}');
   s = s.replace(/\b(?:the\s+)?cube\s+root\s+of\s+([a-zA-Z0-9+\-*/^()]+)/g, '\\sqrt[3]{$1}');
 
+  // Integrals & Summations (mirrors Rust WASM bounds for Mobile / no-WASM parity)
+  s = s.replace(/\bintegral\s+from\s+(.+?)\s+to\s+([^\s]+)(?:\s+of\b)?/g, '\\int_{$1}^{$2}');
+  s = s.replace(/\bsum\s+from\s+(.+?)\s+to\s+([^\s]+)(?:\s+of\b)?/g, '\\sum_{$1}^{$2}');
+
   // Powers
   s = s.replace(/([a-zA-Z0-9])\s+squared\b/g, '$1^2');
   s = s.replace(/([a-zA-Z0-9])\s+cubed\b/g, '$1^3');
@@ -368,16 +372,16 @@ export function spokenToLatexOffline(spoken) {
   // South African CAPS reasons: "reason exterior angle of cyclic quad"
   s = s.replace(/\breason\s+(.+)$/i, (m, r) => `\\quad [\\text{${r.trim()}}]`);
 
-  // Operators & Relations
+  // Operators & Relations (multi-word comparisons before "equals" so "equal" is not split first)
+  s = s.replace(/\b(?:is\s+)?not\s+equal\s+to\b/g, '\\neq');
+  s = s.replace(/\b(?:is\s+)?less\s+than\s+or\s+equal\s+to\b/g, '\\leq');
+  s = s.replace(/\b(?:is\s+)?greater\s+than\s+or\s+equal\s+to\b/g, '\\geq');
   s = s.replace(/\bplus\s+or\s+minus\b/g, '\\pm');
   s = s.replace(/\bplus\b/g, '+');
   s = s.replace(/\bminus\b/g, '-');
   s = s.replace(/\btimes\b/g, '\\times');
   s = s.replace(/\bdivided\s+by\b/g, '\\div');
   s = s.replace(/\bequals?\b/g, '=');
-  s = s.replace(/\bis\s+not\s+equal\s+to\b/g, '\\neq');
-  s = s.replace(/\bis\s+less\s+than\s+or\s+equal\s+to\b/g, '\\leq');
-  s = s.replace(/\bis\s+greater\s+than\s+or\s+equal\s+to\b/g, '\\geq');
   s = s.replace(/\bdegrees?\b/g, '^{\\circ}');
 
   return s.replace(/\s+/g, ' ').trim();

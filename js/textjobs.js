@@ -10,6 +10,7 @@
 // Results come in a sheet; nothing changes in a document until the writer chooses. Writing back skips locked documents
 // (Document Lock) and keeps a safety copy of each document first (<project>/.kalamo/safety, on this phone only).
 import { h, icon, sheet, button, toast, confirmSheet, ask, varHints, stamp } from './util.js';
+import { readAloud } from './readaloud.js';
 import * as ai from './ai.js';
 import * as fs from './vfs.js';
 import * as L from './library.js';
@@ -69,7 +70,7 @@ export async function openJob(cmd, ctx, opts = {}) {
   if (!spec) return;
   if (busy) { toast('A text job is still running. Stop it first.'); return; }
   if (!navigator.onLine) { toast('Text jobs need the internet.'); return; }
-  if (!getKey()) { toast('Add your OpenRouter key first: Settings → OpenRouter.', 'error'); return; }
+  if (!ai.hasAnyKey()) { toast('Add your AI API key first: Settings → AI & keys.', 'error'); return; }
   try { await ai.loadLibrary(); } catch (e) { toast(e.message, 'error'); return; }
   const { pid } = ctx;
   const ed = ctx.rel ? ctx.editor : null;
@@ -367,10 +368,16 @@ function run(job, ctx) {
         btns.push(b('Save as new documents…', () => saveNewFolder(), 'primary'));
         btns.push(b('Replace the originals…', () => replaceDocs()));
       }
-      btns.push(b('Copy', () => copy()));
+      btns.push(button(icon('copy'), () => copy(), 'ghost job-copy', { 'aria-label': 'Copy', title: 'Copy' }));
+      btns.push(button(icon('speaker'), () => {
+        const text = J.shown >= 0 && job.reqs.length > 1 && job.spec.kind === 'tense' ? job.reqs[J.shown].out : combined();
+        if (text.trim()) readAloud(text, { title: job.spec.name });
+      }, 'ghost job-read', { 'aria-label': 'Read aloud', title: 'Read aloud' }));
     }
     btns.push(b('Run again…', () => again()));
-    btns.push(b(ok.length ? 'Discard' : 'Close', () => discard(), ok.length ? 'danger' : 'ghost'));
+    btns.push(ok.length
+      ? button(icon('discard'), () => discard(), 'danger job-discard', { 'aria-label': 'Discard', title: 'Discard' })
+      : b('Close', () => discard(), 'ghost'));
     foot.replaceChildren(...btns);
   }
   const finish = () => { J.kept = true; s.close('done'); };

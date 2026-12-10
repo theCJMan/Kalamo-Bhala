@@ -5,15 +5,70 @@
 import * as fs from './vfs.js';
 import { CONFIG } from './config.js';
 import { newId, nowIso, natural, appData } from './util.js';
-import { getKey } from './settings.js';
+import { getKey, getProviderKey } from './settings.js';
+import {
+  FREE_MODEL, VARIABLES, usesVar, fill, documentsBlock,
+  estimateTokens, estimate, money, perMillion,
+} from './ai_common.js';
+
+export {
+  FREE_MODEL, VARIABLES, usesVar, fill, documentsBlock,
+  estimateTokens, estimate, money, perMillion,
+};
 
 const AI_DIR = '.kalamo/ai';
-let DATA = null;   // ai-data.json, made by tools/build_mobile.py from kalamo/ai.py (standard prompts, billing lists)
+const FALLBACK_PROVIDERS = { openai: {}, anthropic: {}, google: {}, xai: {} };
+export const PROVIDERS = { ...FALLBACK_PROVIDERS };
+let DATA = null;   // ai-data.json, made by tools/build_mobile.py from kalamo/ai.py and kalamo/providers.py
 export async function loadData() {
-  if (!DATA) DATA = await appData('ai-data.json');
+  if (!DATA) {
+    DATA = await appData('ai-data.json');
+    if (DATA?.providers && typeof DATA.providers === 'object') {
+      for (const k of Object.keys(PROVIDERS)) delete PROVIDERS[k];
+      Object.assign(PROVIDERS, DATA.providers);
+    }
+  }
   return DATA;
 }
-export const FREE_MODEL = 'openrouter/free';
+export function getProviders() {
+  return DATA?.providers || PROVIDERS;
+}
+export function hasKeyFor(modelId) {
+  const { provider } = splitModel(modelId);
+  return !!(provider ? getProviderKey(provider) : getKey());
+}
+export function hasAnyKey() {
+  if (getKey()) return true;
+  return Object.keys(getProviders()).some((pid) => !!getProviderKey(pid));
+}
+export function splitModel(modelId) {
+  const id = String(modelId || '');
+  const idx = id.indexOf(':');
+  if (idx > 0) {
+    const pre = id.slice(0, idx);
+    const rest = id.slice(idx + 1);
+    if (Object.prototype.hasOwnProperty.call(getProviders(), pre) && !pre.includes('/') && rest) {
+      return { provider: pre, model: rest };
+    }
+  }
+  return { provider: null, model: id };
+}
+export function providerHeaders(pid, key) {
+  const h = { Authorization: `Bearer ${key}` };
+  if (pid === 'anthropic') {
+    h['x-api-key'] = key;
+    h['anthropic-version'] = '2023-06-01';
+    h['anthropic-dangerous-direct-browser-access'] = 'true';
+  }
+  return h;
+}
+export function providerBase(pid) {
+  const test = typeof globalThis !== 'undefined' && globalThis.__KALAMO_PROVIDER_BASE__;
+  if (test) return `${String(test).replace(/\/+$/, '')}/${pid}`;
+  const info = getProviders()[pid];
+  if (!info || !info.base) throw new AiError(`Unknown provider: ${pid}`);
+  return String(info.base).replace(/\/+$/, '');
+}
 const FIXED_SLOTS = ['continue', 'revise', 'go'];
 const RW_STANDARD = { continue: 'continue', revise: 'revise selection', go: 'go' };
 const EFFORTS = ['', 'disabled', 'minimal', 'low', 'medium', 'high'];
@@ -187,17 +242,6 @@ export function runSettings(p) {
 }
 
 // ---------- variables (DECISIONS 4.4: raw content, no wrapper tags) ----------
-export const VARIABLES = [   // as on the desktop (kalamo/static/js/ai.js)
-  ['before', 'Text before the cursor (or before the selection) in the open document'],
-  ['after', 'Text after the cursor (or after the selection)'],
-  ['selected_text', 'The selected text'],
-  ['selected_documents', 'The documents switched on in the binder, each in a <document name="…"> element'],
-  ['user_input', 'What you type when you run the prompt'],
-];
-const VAR_RE = /\{\{\s*(before|after|selected_documents|selected_text|user_input)\s*\}\}/g;
-export const usesVar = (p, name) => [p.template, p.system].some((t) => new RegExp(`\\{\\{\\s*${name}\\s*\\}\\}`).test(t || ''));
-export const fill = (t, vars) => (t || '').replace(VAR_RE, (_, n) => vars[n] ?? '');
-export const documentsBlock = (docs) => docs.map((d) => `<document name="${d.name.replace(/"/g, "'")}">\n${d.text.replace(/\s+$/, '')}\n</document>`).join('\n\n');
 export function buildMessages(p, vars) {
   // what the person typed for {{user_input}} may itself use {{before}}, {{selected_text}}... (chosen by me, 14 Nov 2026)
   if (vars.user_input) vars = { ...vars, user_input: fill(vars.user_input, { ...vars, user_input: '' }) };
@@ -207,24 +251,6 @@ export function buildMessages(p, vars) {
   msgs.push({ role: 'user', content: fill(p.template, vars) });
   return msgs;
 }
-
-/** Rough cost before running: 4 characters per token; the reply priced at its maximum length. */
-export function estimate(messages, info, maxTokens) {
-  const promptTokens = Math.ceil(messages.map((m) => m.content).join('\n').length / 4) + 4 * messages.length;
-  const outMax = Math.min(maxTokens || info?.max_completion || 4096, info?.max_completion || Infinity);
-  const known = info?.prompt_price != null && info?.completion_price != null;
-  return { promptTokens, outMax, known, max: known ? promptTokens * info.prompt_price + outMax * info.completion_price : null,
-    tooLong: info?.context_length ? promptTokens + Math.min(outMax, 1024) > info.context_length : false };
-}
-export function money(x) {
-  if (x == null || Number.isNaN(x)) return 'unknown';
-  if (x === 0) return '$0.00';
-  if (x < 0.0001) return '<$0.0001';
-  if (x < 0.01) return '$' + x.toFixed(4);
-  if (x < 1) return '$' + x.toFixed(3);
-  return '$' + x.toFixed(2);
-}
-export const perMillion = (p) => (p == null ? '?' : p === 0 ? 'free' : '$' + (p * 1e6).toFixed(p * 1e6 < 1 ? 3 : 2));
 
 /** true: Stop also stops billing; false: the provider bills the whole reply; null: not known. */
 export function billingStops(provider) {
@@ -271,7 +297,116 @@ export async function searchModels(q, limit = 40) {
 }
 export async function infoFor(id) {
   for (const c of lib.collections) { const m = c.models.find((x) => x.id === id); if (m && m.prompt_price != null) return m; }
+  const { provider: pid } = splitModel(id);
+  if (pid) {
+    try {
+      const found = (await loadProviderModels(pid)).find((m) => m.id === id);
+      if (found) return found;
+    } catch (e) { /* offline or no key */ }
+    return fs.kvGet(`provider_models_${pid}`)?.models?.find((m) => m.id === id) || null;
+  }
   try { return (await models()).find((m) => m.id === id) || null; } catch (e) { return null; }
+}
+
+// ---------- direct AI providers (kalamo/providers.py parity) ----------
+const DIRECT_SKIP = /embed|tts|whisper|dall-e|moderation|transcribe|realtime|audio|image|imagen|aqa|veo|search|computer-use|codex-mini|babbage|davinci|sora/i;
+function normModelId(s) {
+  return String(s || '').toLowerCase().replace(/^models\//, '')
+    .replace(/-(\d{8}|\d{4}-\d\d-\d\d|latest|preview-\d\d-\d\d)$/, '')
+    .replace(/(?<=\d)-(?=\d)/g, '.');
+}
+function matchCatalog(pid, mid, catalog, byId) {
+  const pre = getProviders()[pid]?.or_prefix;
+  if (!pre || !catalog?.length) return null;
+  const normMid = normModelId(mid);
+  for (const cand of [pre + mid, pre + normMid]) {
+    if (byId.has(cand)) return byId.get(cand);
+  }
+  for (const m of catalog) {
+    if (m.id.startsWith(pre) && normModelId(m.id.slice(pre.length)) === normMid) return m;
+  }
+  return null;
+}
+function directFetchErrorMessage(who, e) {
+  const msg = String(e?.message || e || '');
+  if (e instanceof TypeError || /failed to fetch|networkerror|load failed|cors/i.test(msg)) {
+    return `Could not reach ${who} from the phone (${msg}). ${who} may block direct browser requests (CORS) or the connection failed — if this provider blocks direct browser access, use OpenRouter instead.`;
+  }
+  return `Could not reach ${who} (${msg}).`;
+}
+export async function loadProviderModels(pid, { refresh = false, key, keep = true, throwOnError = false } = {}) {
+  await loadData().catch(() => {});
+  const prov = getProviders()[pid];
+  if (!prov) throw new AiError(`Unknown provider: ${pid}`);
+  const who = prov.name || pid;
+  const useKey = (key !== undefined ? String(key || '') : getProviderKey(pid)).trim();
+  const cacheKey = `provider_models_${pid}`;
+  const cache = keep ? fs.kvGet(cacheKey) : null;
+  if (cache && !refresh && Date.now() - cache.at < CATALOG_TTL) return cache.models;
+  if (!useKey) throw new AiError(`Add your ${who} API key first (Settings → AI & keys).`);
+  const url = `${providerBase(pid)}/models${pid === 'anthropic' ? '?limit=1000' : ''}`;
+  let r;
+  try {
+    r = await fetch(url, { headers: providerHeaders(pid, useKey) });
+  } catch (e) {
+    if (cache && !throwOnError) return cache.models;
+    throw new AiError(directFetchErrorMessage(who, e));
+  }
+  if (!r.ok) {
+    let msg = '';
+    try { const j = await r.json(); msg = j?.error?.message || j?.message || ''; } catch (e) { /* not JSON */ }
+    if (cache && !throwOnError) return cache.models;
+    throw new AiError(explain(r.status, msg, who));
+  }
+  const j = await r.json();
+  let catalog = [];
+  try { catalog = await models(); } catch (e) { catalog = fs.kvGet('catalog')?.models || []; }
+  const byId = new Map(catalog.map((c) => [c.id, c]));
+  const out = [];
+  for (const m of j?.data || j?.models || []) {
+    const mid = String(m?.id || m?.name || '').replace(/^models\//, '');
+    if (!mid || DIRECT_SKIP.test(mid)) continue;
+    if (pid === 'google' && !mid.includes('gemini') && !mid.includes('gemma')) continue;
+    if (pid === 'openai' && !/^(gpt|o\d|chatgpt)/.test(mid)) continue;
+    const cat = matchCatalog(pid, mid, catalog, byId) || {};
+    const rawCatName = String(cat.name || '');
+    const colonIdx = rawCatName.indexOf(': ');
+    const catName = colonIdx >= 0 ? rawCatName.slice(colonIdx + 2) : rawCatName;
+    const name = m.display_name || catName || mid;
+    out.push({
+      id: `${pid}:${mid}`,
+      name: `${name} (${who} direct)`,
+      provider: pid,
+      slug: cat.slug || mid,
+      created: m.created || cat.created || 0,
+      text_only: true,
+      context_length: cat.context_length ?? null,
+      max_completion: cat.max_completion ?? null,
+      prompt_price: cat.prompt_price ?? null,
+      completion_price: cat.completion_price ?? null,
+      reasoning: cat.reasoning ?? false,
+      temperature: cat.temperature ?? true,
+      priced_as: cat.id || null,
+    });
+  }
+  out.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  if (keep) await fs.kvSet(cacheKey, { at: Date.now(), models: out });
+  return out;
+}
+export async function testProviderKey(pid, key) {
+  await loadData().catch(() => {});
+  const prov = getProviders()[pid];
+  if (!prov) return { ok: false, count: 0, message: `Unknown provider: ${pid}` };
+  const hasExplicit = key !== undefined;
+  const k = (hasExplicit ? String(key || '') : getProviderKey(pid)).trim();
+  if (!k) return { ok: false, count: 0, message: 'Type or paste a key first.' };
+  if (k.length > 300 || /\s/.test(k)) return { ok: false, count: 0, message: 'That does not look like an API key.' };
+  try {
+    const list = await loadProviderModels(pid, { refresh: true, key: k, keep: !hasExplicit, throwOnError: true });
+    return { ok: true, count: list.length, message: `Key works (${list.length} chat model${list.length === 1 ? '' : 's'} available).` };
+  } catch (e) {
+    return { ok: false, count: 0, message: e.message };
+  }
 }
 
 // ---------- the standard collections (kalamo/standard.py), made once per library ----------
@@ -340,19 +475,20 @@ export async function ensureStandardCollections() {
 }
 
 // ---------- one run ----------
-function explain(status, msg) {
+function explain(status, msg, who = 'OpenRouter') {
   const d = msg ? ` (${msg})` : '';
+  const where = who === 'OpenRouter' ? 'Settings → OpenRouter' : 'Settings → AI & keys';
   return ({
-    401: `OpenRouter rejected the API key. Check it in Settings → OpenRouter.${d}`,
-    402: `Your OpenRouter account does not have enough credit for this request.${d}`,
-    403: `OpenRouter refused this request (moderation or no access to this model).${d}`,
-    404: `OpenRouter does not know this model any more. Pick another model.${d}`,
+    401: `${who} rejected the API key. Check it in ${where}.${d}`,
+    402: `Your ${who} account does not have enough credit for this request.${d}`,
+    403: `${who} refused this request (moderation or no access to this model).${d}`,
+    404: `${who} does not know this model any more. Pick another model.${d}`,
     408: `The model took too long to answer.${d}`,
     413: `The prompt is too long for this model.${d}`,
-    429: `OpenRouter's rate limit was reached. Wait a moment before running again.${d}`,
+    429: `${who}'s rate limit was reached. Wait a moment before running again.${d}`,
     502: `The model's provider is unavailable right now.${d}`,
     503: `No provider can serve this model right now.${d}`,
-  })[status] || (status ? `OpenRouter returned an error (HTTP ${status})${d}.` : (msg || 'Could not reach OpenRouter.'));
+  })[status] || (status ? `${who} returned an error (HTTP ${status})${d}.` : (msg || `Could not reach ${who}.`));
 }
 
 export function buildPayload(body, info) {
@@ -367,6 +503,24 @@ export function buildPayload(body, info) {
   return payload;
 }
 
+function directPayload(pid, payload, innerModel) {
+  const p = { ...payload, model: innerModel };
+  delete p.usage;
+  const reasoning = p.reasoning;
+  delete p.reasoning;
+  if (pid === 'openai' || pid === 'xai' || pid === 'anthropic') {
+    p.stream_options = { include_usage: true };
+  }
+  if ((pid === 'openai' || pid === 'google' || pid === 'xai') && reasoning?.effort) {
+    p.reasoning_effort = reasoning.effort;
+  }
+  if (pid === 'openai' && 'max_tokens' in p) {
+    p.max_completion_tokens = p.max_tokens;
+    delete p.max_tokens;
+  }
+  return p;
+}
+
 /**
  * Send one request and pass the reply on as events (start, provider, delta, thinking, error, done).
  * Returns {stop()}. Nothing is retried.
@@ -374,26 +528,37 @@ export function buildPayload(body, info) {
 export function startRun(body, info, onEvent) {
   const ctrl = new AbortController();
   let stopped = false;
-  const key = getKey();
+  const { provider: pid, model: innerModel } = splitModel(body.model);
   const run = (async () => {
-    if (!key) { onEvent({ type: 'error', message: 'Add your OpenRouter key (Settings → OpenRouter) before running a prompt.' }); onEvent({ type: 'done', cost: null }); return; }
+    await loadData().catch(() => {});
+    const who = pid ? (getProviders()[pid]?.name || pid) : 'OpenRouter';
+    const key = pid ? getProviderKey(pid) : getKey();
+    if (!key) {
+      onEvent({ type: 'error', message: pid ? `Add your ${who} API key (Settings → AI & keys) before running a prompt.` : 'Add your OpenRouter key (Settings → OpenRouter) before running a prompt.' });
+      onEvent({ type: 'done', cost: null });
+      return;
+    }
     const payload = buildPayload(body, info);
+    const sent = pid ? directPayload(pid, payload, innerModel) : payload;
+    const url = pid ? `${providerBase(pid)}/chat/completions` : `${CONFIG.OPENROUTER}/chat/completions`;
+    const headers = pid
+      ? { ...providerHeaders(pid, key), 'Content-Type': 'application/json', Accept: 'text/event-stream' }
+      : { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream', 'HTTP-Referer': CONFIG.APP_URL, 'X-Title': 'Kalamo Bhala' };
     let usage = null, genId = null, provider = null, finish = null, chars = 0, pictures = 0;
     const t0 = Date.now();
     onEvent({ type: 'start', model: payload.model, max_tokens: payload.max_tokens });
     try {
-      const r = await fetch(`${CONFIG.OPENROUTER}/chat/completions`, {
-        method: 'POST', signal: ctrl.signal,
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream',
-          'HTTP-Referer': CONFIG.APP_URL, 'X-Title': 'Kalamo Bhala' },
-        body: JSON.stringify(payload),
+      const r = await fetch(url, {
+        method: 'POST', signal: ctrl.signal, headers,
+        body: JSON.stringify(sent),
       });
       if (!r.ok) {
         let msg = '';
         try { const j = await r.json(); msg = j?.error?.message || j?.message || ''; } catch (e) { /* not JSON */ }
-        onEvent({ type: 'error', status: r.status, message: explain(r.status, msg) });
+        onEvent({ type: 'error', status: r.status, message: explain(r.status, msg, who) });
         finish = 'error';
       } else {
+        if (pid) { provider = who; onEvent({ type: 'provider', provider, billing_stops: billingStops(provider) }); }
         const reader = r.body.getReader();
         const dec = new TextDecoder();
         let buf = '';
@@ -412,7 +577,7 @@ export function startRun(body, info, onEvent) {
             try { j = JSON.parse(data); } catch (e) { continue; }
             if (j.error) {
               const code = typeof j.error.code === 'number' ? j.error.code : 0;
-              onEvent({ type: 'error', status: code, message: explain(code, j.error.message) });
+              onEvent({ type: 'error', status: code, message: explain(code, j.error.message, who) });
               finish = 'error';
               break outer;
             }
@@ -433,15 +598,23 @@ export function startRun(body, info, onEvent) {
         }
       }
     } catch (e) {
-      if (!stopped) { onEvent({ type: 'error', message: `The connection to OpenRouter broke (${e.message}). Nothing was retried.` }); finish = 'error'; }
+      if (!stopped) {
+        onEvent({ type: 'error', message: pid ? `${directFetchErrorMessage(who, e)} Nothing was retried.` : `The connection to OpenRouter broke (${e.message}). Nothing was retried.` });
+        finish = 'error';
+      }
     }
     let cost = usage ? usage.cost ?? null : null;
-    if (genId && cost == null) {   // only when the stream did not say what it cost (e.g. after Stop)
+    let costEstimated = false;
+    if (pid && usage && cost == null && info?.prompt_price != null && info?.completion_price != null) {
+      cost = Math.round(((usage.prompt_tokens || 0) * info.prompt_price + (usage.completion_tokens || 0) * info.completion_price) * 1e8) / 1e8;
+      costEstimated = true;
+    }
+    if (!pid && genId && cost == null) {   // only when the stream did not say what it cost (e.g. after Stop)
       const s = await generationStats(key, genId);
       if (cost == null) cost = s.total_cost ?? null;
       provider = provider || s.provider_name || null;
     }
-    onEvent({ type: 'done', stopped, finish_reason: finish, provider, billing_stops: billingStops(provider), cost,
+    onEvent({ type: 'done', stopped, finish_reason: finish, provider, billing_stops: billingStops(provider), cost, cost_estimated: costEstimated,
       prompt_tokens: usage?.prompt_tokens, completion_tokens: usage?.completion_tokens, seconds: Math.round((Date.now() - t0) / 100) / 10, chars });
   })();
   return { done: run, stop() { stopped = true; ctrl.abort(); } };

@@ -14,19 +14,21 @@
 //     pushed into the locked document).
 // A listing that fails part-way never deletes anything on the phone.
 import * as fs from './vfs.js';
-import { provider, cloudFolder } from './storage.js';
+import { provider, cloudFolder, PROVIDERS, findCloudFolderConflict } from './storage.js';
 import { NeedSignIn, CloudError } from './cloud.js';
-import { isDoc, docTitle } from './util.js';
+import { isDoc } from './util.js';
+import {
+  LOCKS, PICTURE, pictureMime, mergeVersions, lockSet, createReconciler, writeHeartbeat, writeHandoff,
+  checkCloudMismatch as findMismatch, readRemoteLineage, writeRemoteLineage, mergeLineageChains, sha256Text,
+} from './sync_reconcile.js';
+
+export { mergeVersions, writeHandoff };
 
 let P = null;   // the provider of the running sync
 
 // fonts.json: each document's own font (wren), so the phone shows a document in the font the desktop gave it (lion)
 const PROJECT_META = ['project.json', 'order.json', 'toggles.json', 'pictures.json', 'imports.json', 'locks.json', 'fonts.json'];
-const LOCKS = '.kalamo/locks.json';   // the Document Lock (desktop and phone): {"files": [locked documents]}
 const AI_FILES = ['prompts.json', 'collections.json', 'standard.json'];
-const PICTURE = /\.(png|jpe?g|gif|webp|svg)$/i;
-const PICTURE_TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml' };
-const pictureMime = (name) => (PICTURE.test(name) ? PICTURE_TYPES[name.split('.').pop().toLowerCase()] : '');
 const MAX_BYTES = 15 * 1024 * 1024;
 
 // projects: the projects of the running sync that come down or go up: { name: { state: 'waiting' | 'syncing', done, total } }
@@ -70,15 +72,57 @@ export const remoteProjects = () => fs.kvGet('remote_projects', []);
 
 let running = null;
 let again = false;
+let syncGen = 0;
+let priorityProject = '';
+let priorityDoc = '';
+const mismatchDismissedAt = {};
+let lineageCtx = null;
+
+export function dismissMismatch() {
+  const curId = fs.kvGet('active_library_id', 'default') || 'default';
+  const curP = provider();
+  mismatchDismissedAt[`${curId}|${curP?.key || ''}`] = Date.now();
+}
+
+/** Record the current active document & project so they ALWAYS sync first (owner, 9 Dec 2026). */
+export function setPriority(pid, rel = '') {
+  priorityProject = String(pid || '').trim();
+  priorityDoc = String(rel || '').trim();
+}
+
+/** Cancel any in-flight sync and clear cached status before switching Libraries (B35). */
+export async function resetForLibrarySwitch() {
+  syncGen += 1;
+  again = false;
+  firstUp.length = 0;
+  for (const list of waiting.values()) for (const done of list) done();
+  waiting.clear();
+  status.state = 'idle';
+  status.message = '';
+  status.last = 0;
+  status.conflicts = [];
+  status.projects = {};
+  emit();
+  if (running) {
+    await Promise.race([running.catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+  }
+}
+
 /** Run a sync now (or once more after the running one). Resolves when done. */
 export function syncNow(opts = {}) {
   if (!provider()) return Promise.resolve();
   if (running) { again = true; return running; }
+  const gen = syncGen;
   running = (async () => {
     try {
       taken.clear();
       let first = true;
-      do { again = false; await syncOnce({ ...opts, keepConflicts: !first }); first = false; } while (again);
+      do {
+        again = false;
+        if (gen !== syncGen) break;
+        await syncOnce({ ...opts, keepConflicts: !first, gen });
+        first = false;
+      } while (again && gen === syncGen);
     } finally { running = null; }
   })();
   return running;
@@ -109,24 +153,59 @@ export async function fetchProject(pid) {
 }
 
 async function syncOnce(opts) {
+  const gen = opts.gen ?? syncGen;
+  const stale = () => gen !== syncGen;
   P = provider();
   const root = cloudFolder();
-  if (!P || !root) return;
+  if (!P || !root || stale()) return;
   if (!navigator.onLine) { setStatus('offline', 'Offline: changes are kept on this phone and go up when you are online.'); return; }
   if (!P.signedIn()) { setStatus('signin', `Tap to sign in to ${P.label} again.`); return; }
+  const curLibId = fs.kvGet('active_library_id', 'default') || 'default';
+  const conflict = findCloudFolderConflict(P.key, root.id, curLibId);
+  if (conflict) {
+    setStatus('error', `Sync paused for safety: "${root.name}" is shared with library "${conflict.name}". Choose a separate Cloud Sync folder in Settings.`);
+    return;
+  }
+  const dismissKey = `${curLibId}|${P.key}`;
+  const dismissedAt = mismatchDismissedAt[dismissKey] || 0;
+  const lastAt = Math.max(Number(fs.kvGet('last_sync', 0) || 0), dismissedAt);
+  const mm = await findMismatch(P, root, lastAt, PROVIDERS, fs);
+  if (stale()) return;
+  if (mm && Number(mm.latest?.at || 0) > dismissedAt) {
+    setStatus('error', `Sync paused: latest library sync is on ${mm.latest.provider.label}. Switch cloud or confirm.`);
+    window.dispatchEvent(new CustomEvent('kalamo:cloud-mismatch', { detail: mm }));
+    return;
+  }
   setStatus('syncing');
   if (!opts.keepConflicts) status.conflicts = [];
   const ids = new Map([['', root.id]]);   // library path -> Drive folder id
   try {
     if (opts.beforeSync) await opts.beforeSync();
+    if (stale()) return;
     await replayOps(root.id, ids);
+    if (stale()) return;
     const top = await P.children(root.id);
+    if (stale()) return;
     const projects = top.filter((f) => f.folder && !f.name.startsWith('.'));
     const kalamo = top.find((f) => f.folder && f.name === '.kalamo');
+    // Load local & remote content-hash lineage before reconciling files
+    const localLin = fs.kvGet('sync_lineage', {}) || {};
+    const remoteLin = await readRemoteLineage(P, kalamo);
+    const mergedLin = {};
+    for (const k of new Set([...Object.keys(localLin), ...Object.keys(remoteLin)])) {
+      const c = mergeLineageChains(localLin[k], remoteLin[k]);
+      if (c.length) mergedLin[k] = c;
+    }
+    lineageCtx = { local: localLin, remote: remoteLin, merged: mergedLin };
+    // Push merged ancestor lineage BEFORE uploading project files so another device syncing mid-flight still fast-forwards cleanly
+    if (Object.keys(mergedLin).length) await writeRemoteLineage(P, folderId, ids, mergedLin);
+    if (stale()) return;
     // shared prompt library and collections
     await syncAi(kalamo, root.id, ids);
+    if (stale()) return;
     // the library's chats (both ways)
     await syncChats(kalamo, ids);
+    if (stale()) return;
     // projects: those on the phone are synced in full; the others are only listed. A project tapped on the Projects
     // page while this runs goes next (fetchProject), so the writer does not wait for the whole library (otter-12).
     const local = fs.list('').filter((e) => e.kind === 'folder' && !e.name.startsWith('.')).map((e) => e.name);
@@ -136,11 +215,14 @@ async function syncOnce(opts) {
     for (const p of todo) if (wanted(p.name)) status.projects[p.name] = { state: 'waiting', done: 0, total: 0 };
     emit();
     while (todo.length) {
-      const next = firstUp.find((n) => todo.some((p) => p.name === n));
+      if (stale()) return;
+      const prioIdx = priorityProject ? todo.findIndex((p) => p.name === priorityProject) : -1;
+      const next = prioIdx >= 0 ? priorityProject : firstUp.find((n) => todo.some((p) => p.name === n));
       const p = todo.splice(next ? todo.findIndex((x) => x.name === next) : 0, 1)[0];
       ids.set(p.name, p.id);
       if (wanted(p.name)) {
         await syncTree(p.name, p.id, ids);
+        if (stale()) return;
         delete status.projects[p.name];
         emit();
         projectDone(p.name);
@@ -148,6 +230,7 @@ async function syncOnce(opts) {
     }
     const deep = new Set(fs.kvGet('deep', []));
     for (const name of local) {
+      if (stale()) return;
       if (projects.some((p) => p.name === name)) continue;
       const e = fs.get(name);
       const dirty = fs.under(name).some((x) => x.dirty && syncablePath(x.path));
@@ -157,20 +240,40 @@ async function syncOnce(opts) {
       } else {
         if (e.base) for (const x of fs.under(name)) if (x.base) await fs.markSynced(x.path, null, -1);   // made again on Drive
         await syncTree(name, null, ids);
+        if (stale()) return;
         delete status.projects[name];
         emit();
       }
     }
+    if (stale()) return;
     await pushExtras(ids);
+    if (stale()) return;
+    let fp = '';
+    if (lineageCtx) {
+      await fs.kvSet('sync_lineage', lineageCtx.merged);
+      await writeRemoteLineage(P, folderId, ids, lineageCtx.merged);
+      const fpItems = Object.entries(lineageCtx.merged)
+        .filter(([r, c]) => !r.startsWith('.') && Array.isArray(c) && c.length)
+        .map(([r, c]) => `${r}:${c[c.length - 1]}`)
+        .sort();
+      if (fpItems.length) fp = (await sha256Text(fpItems.join('\n'))).slice(0, 16);
+    }
+    if (stale()) return;
+    await writeHeartbeat(P, folderId, ids, fp ? { fingerprint: fp } : {});
+    if (stale()) return;
     await fs.kvSet('remote_projects', remoteOnly);
     await fs.kvSet('deep', [...deep].filter((d) => projects.some((p) => p.name === d) || fs.exists(d)));
     setStatus('done', status.conflicts.length ? `${status.conflicts.length} item(s) need a look.` : '');
+    if (!stale()) flushOtherLibraries(gen).catch(() => {});
   } catch (e) {
+    if (stale()) return;
     if (e instanceof NeedSignIn) setStatus('signin', e.message);
     else if (!navigator.onLine || (e instanceof CloudError && e.status === 0)) setStatus('offline', 'Offline: changes are kept on this phone.');
     else { console.error(e); setStatus('error', e.message || String(e)); }
   }
 }
+
+export const checkCloudMismatch = () => findMismatch(provider(), cloudFolder(), status.last, PROVIDERS, fs);
 
 // ---------- folders on Drive by library path ----------
 async function folderId(path, ids, create) {
@@ -235,18 +338,6 @@ async function pushExtras(ids) {
     }
   }
   for (const k of histDirs) { const [pid, rel] = k.split('\n'); await syncHistory(pid, rel, ids, false); }
-}
-
-/** versions.json of both sides together: every version either side has, newest first (ids are times). */
-export function mergeVersions(theirs, mine) {
-  let a = [], b = [];
-  try { a = JSON.parse(theirs || '[]'); } catch (e) { a = []; }
-  try { b = JSON.parse(mine || '[]'); } catch (e) { b = []; }
-  if (!Array.isArray(a)) a = [];
-  if (!Array.isArray(b)) b = [];
-  const byId = new Map();
-  for (const v of [...a, ...b]) if (v && typeof v.id === 'string' && !byId.has(v.id)) byId.set(v.id, v);
-  return [...byId.values()].sort((x, y) => (x.id < y.id ? 1 : x.id > y.id ? -1 : 0));
 }
 
 /** One document's history folder, phone against cloud. download: also bring the cloud's versions down. */
@@ -450,168 +541,110 @@ async function syncTree(pid, folder, ids) {
     await syncFile(`${pid}/${LOCKS}`, r && !r.folder ? r : null, ids, false);
   }
   const lockedThere = new Set([...lockSet(pid)].filter((x) => !before.has(x)));
-  const total = fileRels.size;
+  const orderedRels = [...fileRels];
+  if (pid === priorityProject && priorityDoc && fileRels.has(priorityDoc)) {
+    const idx = orderedRels.indexOf(priorityDoc);
+    if (idx > 0) { orderedRels.splice(idx, 1); orderedRels.unshift(priorityDoc); }
+  }
+  const total = orderedRels.length;
   let done = 0;
   progress(pid, 0, total, true);
-  for (const rel of fileRels) {
+  for (const rel of orderedRels) {
     const r = remote.get(rel);
     await syncFile(`${pid}/${rel}`, r && !r.folder ? r : null, ids, false, lockedThere.has(rel));
     progress(pid, ++done, total, done === total);
   }
 }
 
-function lockSet(pid) {
-  try { const j = JSON.parse(fs.read(`${pid}/${LOCKS}`) || '{}'); return new Set(Array.isArray(j.files) ? j.files : []); } catch (e) { return new Set(); }
-}
-
-const isText = (name) => isDoc(name) || name.endsWith('.json');
-async function pull(path, r) {
-  const name = fs.baseName(path);
-  // a picture gets its type from its name: a cloud may label an .svg 'application/octet-stream' (or nothing), and the
-  // browser then would not show it as a picture (SVG is only ever shown in an <img>, never put into the page as markup)
-  const mime = isText(name) ? '' : pictureMime(name) || r.mime;
-  const data = isText(name) ? await P.downloadText(r.id) : { blob: await P.downloadBlob(r.id, mime), mime };
-  await fs.write(path, data, { synced: true, base: { id: r.id, md5: r.hash || '' } });   // base.md5: the provider's content hash
-}
-// Paths whose new upload found the name taken (OneDrive) during this syncNow: the next pass sees the cloud's file and
-// compares the two (phone copy); a second time means the cloud's thing cannot be compared (a folder of that name...).
-const taken = new Set();
-async function push(path, e, r, ids, upOnly = false) {
-  const content = e.text != null ? e.text : e.blob;
-  const rev = e.rev;
-  let f;
-  if (r) f = await P.update(r.id, fs.baseName(path), content);
-  else {
+/**
+ * Push dirty files from any OTHER cloud-linked library that the user left with unsaved cloud edits,
+ * opening its IndexedDB directly in the background without disturbing the active library's UI or DB.
+ */
+async function flushOtherLibraries(gen) {
+  const queue = fs.kvGet('bg_sync_libs', []);
+  if (!Array.isArray(queue) || !queue.length) return;
+  const activeId = fs.kvGet('active_library_id', 'default') || 'default';
+  const libs = fs.kvGet('mobile_libraries', []);
+  if (!Array.isArray(libs)) return;
+  const remaining = [];
+  for (const libId of queue) {
+    if (gen !== syncGen) { remaining.push(libId); continue; }
+    if (libId === activeId) continue;
+    const entry = libs.find((x) => x.id === libId);
+    const kv = entry?.kv || {};
+    const prov = PROVIDERS[kv.storage];
+    const folder = prov ? kv[prov.folderKey] : null;
+    if (!prov || !folder || !prov.signedIn()) continue;
+    if (findCloudFolderConflict(prov.key, folder.id, libId)) continue;
     try {
-      f = await P.upload(fs.baseName(path), await folderId(fs.parent(path), ids, true), content);
-    } catch (err) {
-      if (!(err instanceof CloudError && err.status === 409)) throw err;
-      if (taken.has(path)) throw new CloudError(`"${fs.baseName(path)}" is already in ${P.label} and could not be compared. Rename it on the phone.`, 409);
-      taken.add(path);
-      if (!upOnly) again = true;   // the next pass lists the cloud's file and compares the two
-      return;
+      const dbName = (!libId || libId === 'default') ? 'kalamo-mobile' : `kalamo-mobile-lib-${libId}`;
+      const odb = await new Promise((resolve, reject) => {
+        const r = indexedDB.open(dbName, 1);
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+      try {
+        const all = await new Promise((resolve, reject) => {
+          const t = odb.transaction(['entries'], 'readonly');
+          const req = t.objectStore('entries').getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+        const dirtyFiles = all.filter((e) => e && e.kind === 'file' && e.dirty && syncablePath(e.path));
+        if (dirtyFiles.length) {
+          const dirCache = new Map([['', folder.id]]);
+          const ensureRemoteDir = async (dirPath) => {
+            if (dirCache.has(dirPath)) return dirCache.get(dirPath);
+            const par = dirPath.includes('/') ? dirPath.slice(0, dirPath.lastIndexOf('/')) : '';
+            const name = dirPath.slice(dirPath.lastIndexOf('/') + 1);
+            const pid = await ensureRemoteDir(par);
+            const kids = await prov.children(pid, true);
+            let f = kids.find((k) => k.name === name);
+            if (!f) f = await prov.createFolder(name, pid);
+            dirCache.set(dirPath, f.id);
+            return f.id;
+          };
+          for (const e of dirtyFiles) {
+            if (gen !== syncGen) break;
+            const parPath = e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : '';
+            const name = e.path.slice(e.path.lastIndexOf('/') + 1);
+            const content = e.blob || e.text || '';
+            let uploaded;
+            if (e.base && e.base.id) {
+              uploaded = await prov.update(e.base.id, name, content);
+            } else {
+              const parId = await ensureRemoteDir(parPath);
+              uploaded = await prov.upload(name, parId, content);
+            }
+            const updated = { ...e, dirty: false, base: { id: uploaded.id, md5: uploaded.hash || '' } };
+            await new Promise((resolve, reject) => {
+              const t = odb.transaction(['entries'], 'readwrite');
+              t.objectStore('entries').put(updated);
+              t.oncomplete = () => resolve();
+              t.onerror = () => reject(t.error);
+            });
+          }
+        }
+      } finally {
+        odb.close();
+      }
+    } catch (e) {
+      remaining.push(libId);
     }
   }
-  await fs.markSynced(path, { id: f.id, md5: f.hash || '' }, rev);
+  await fs.kvSet('bg_sync_libs', remaining);
 }
 
-/** The heart of it: one file, phone (e) against Drive (r). lockedThere: the document was just locked on the other
- * side, so the phone's changes to it must not go into it (they become a phone copy when the texts differ). */
-async function syncFile(path, r, ids, meta, lockedThere = false) {
-  const e = fs.get(path);
-  if (!e && r) return pull(path, r);
-  if (!e) return;
-  if (e.kind !== 'file') return;
-  if (!r) {
-    if (e.base && e.base.id && !e.dirty) { await fs.remove(path, { fromDrive: true }); return; }   // deleted on the desktop
-    return push(path, e, null, ids);                                                           // new here (or changed here and deleted there: kept)
-  }
-  const sameFile = e.base && e.base.id === r.id;
-  if (sameFile && (r.hash || '') === (e.base.md5 || '') && !(lockedThere && e.dirty)) {
-    if (e.dirty) await push(path, e, r, ids);
-    return;
-  }
-  if (!e.dirty && (sameFile || !e.base)) {
-    if (e.base || e.text == null) return pull(path, r);
-  }
-  // changed on both sides (or new on both sides): compare the contents
-  if (isText(fs.baseName(path))) {
-    const theirs = await P.downloadText(r.id);
-    if (theirs === e.text) { await fs.markSynced(path, { id: r.id, md5: r.hash || '' }, e.rev); return; }
-    const mine = e.text;
-    const lockUnion = fs.baseName(path) === 'locks.json' ? mergedLocks(theirs, mine) : null;
-    if (lockUnion != null) {
-      // written in one step (the open document never looks unlocked in between); it goes up in the second pass
-      await fs.write(path, lockUnion);
-      await fs.markSynced(path, { id: r.id, md5: r.hash || '' }, -1);
-      status.conflicts.push({ kind: 'settings', path });
-      again = true;
-      return;
-    }
-    await fs.write(path, theirs, { synced: true, base: { id: r.id, md5: r.hash || '' } });
-    if (meta || path.includes('/.kalamo/')) {
-      if (fs.baseName(path) === 'order.json' && await mergeOrder(path, theirs, mine)) again = true;
-      if (fs.baseName(path) === 'pictures.json' && await mergePictures(path, theirs, mine)) again = true;
-      status.conflicts.push({ kind: 'settings', path });
-      return;
-    }
-    const copy = conflictName(path);
-    await fs.write(copy, mine);
-    await addToOrder(copy, fs.baseName(path));
-    status.conflicts.push({ kind: 'copy', path, copy, locked: lockedThere });
-    again = true;   // the phone copy (and the binder order) go up in a second pass right away
-  } else {
-    await pull(path, r);   // pictures: Drive's version wins
-  }
-}
-
-function conflictName(path) {
-  const d = new Date();
-  const p = (x) => String(x).padStart(2, '0');
-  const when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}${p(d.getMinutes())}`;
-  const name = fs.baseName(path);
-  const ext = (name.match(/\.(md|txt)$/i) || ['.md'])[0];
-  let out = `${fs.parent(path)}/${docTitle(name)} (phone copy ${when})${ext}`;
-  for (let n = 2; fs.exists(out); n++) out = `${fs.parent(path)}/${docTitle(name)} (phone copy ${when} ${n})${ext}`;
-  return out;
-}
-
-/** Put the phone copy right after the original in the binder. */
-async function addToOrder(copyPath, afterName) {
-  const pid = copyPath.split('/')[0];
-  const rel = copyPath.slice(pid.length + 1);
-  const dirRel = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
-  const op = `${pid}/.kalamo/order.json`;
-  let o = {};
-  try { o = JSON.parse(fs.read(op) || '{}'); } catch (e) { o = {}; }
-  const list = o[dirRel] || [];
-  const i = list.indexOf(afterName);
-  const name = fs.baseName(copyPath);
-  if (i >= 0) list.splice(i + 1, 0, name); else list.push(name);
-  o[dirRel] = list;
-  await fs.write(op, JSON.stringify(o, null, 2));
-}
-
-/** Binder order changed on both sides: Drive's order, plus what only the phone had at the end. */
-async function mergeOrder(path, theirs, mine) {
-  let a = {}, b = {};
-  try { a = JSON.parse(theirs); b = JSON.parse(mine); } catch (e) { return; }
-  let changed = false;
-  for (const [k, v] of Object.entries(b)) {
-    const list = a[k] || [];
-    for (const n of v) if (!list.includes(n)) { list.push(n); changed = true; }
-    a[k] = list;
-  }
-  if (changed) await fs.write(path, JSON.stringify(a, null, 2));
-  return changed;
-}
-
-/** Locks changed on both sides: every lock of both is kept (a lock is the safe side; an unlock may need doing again).
- * Returns the merged file, or null when Drive's already has every lock. */
-function mergedLocks(theirs, mine) {
-  let a, b;
-  try { a = JSON.parse(theirs).files; b = JSON.parse(mine).files; } catch (e) { return null; }
-  if (!Array.isArray(a) || !Array.isArray(b)) return null;
-  const extra = b.filter((x) => typeof x === 'string' && !a.includes(x));
-  if (!extra.length) return null;
-  return JSON.stringify({ files: [...a, ...extra].sort() }, null, 2);
-}
-
-/** pictures.json changed on both sides: The cloud's style and descriptions, plus the descriptions of pictures that only
- * the phone knew about (e.g. pictures made on the phone), so neither the desktop's nor the phone's are lost. */
-async function mergePictures(path, theirs, mine) {
-  let a = {}, b = {};
-  try { a = JSON.parse(theirs); b = JSON.parse(mine); } catch (e) { return false; }
-  if (!a || typeof a !== 'object' || !b || typeof b !== 'object') return false;
-  const mp = b.pictures && typeof b.pictures === 'object' ? b.pictures : {};
-  const tp = a.pictures && typeof a.pictures === 'object' ? a.pictures : {};
-  let changed = false;
-  for (const [k, v] of Object.entries(mp)) if (!(k in tp)) { tp[k] = v; changed = true; }
-  if (!changed) return false;
-  a.pictures = tp;
-  await fs.write(path, JSON.stringify(a, null, 2));
-  return true;
-}
+// Paths whose new upload found the name taken (OneDrive) during this syncNow
+const taken = new Set();
+const { pull, push, syncFile } = createReconciler({
+  getProvider: () => P,
+  folderId,
+  status,
+  taken,
+  markAgain: () => { again = true; },
+  getLineage: () => lineageCtx,
+});
 
 /** Leaving a cloud folder for a different one (or another service): forget which cloud files the phone's copy
  * matched (nothing is deleted). */

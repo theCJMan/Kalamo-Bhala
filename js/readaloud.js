@@ -3,59 +3,10 @@
 // is being read with Pause and Stop. The text is prepared as on the desktop (kalamo/static/js/voice.js plainText):
 // formulas are read as words, drawings only say what they are.
 import { h, toast } from './util.js';
-import { latexToSpoken, graphToSpoken } from './mathvoice.js';
+import { plainText, pieces } from './speech_text.js';
 import { kvGet } from './settings.js';
 
-const DIAGRAM_BLOCK = /^ {0,3}(`{3,}|~{3,})[ \t]*mermaid\b[^\n]*\n[\s\S]*?^ {0,3}\1[`~]*[ \t]*\r?$/gim;
-const MOLECULE_BLOCK = /^ {0,3}(`{3,}|~{3,})[ \t]*(?:molecule|smiles)\b[^\n]*\n[\s\S]*?^ {0,3}\1[`~]*[ \t]*\r?$/gim;
-
-/** Markdown -> plain text to read (the desktop's plainText). */
-export function plainText(md) {
-  return String(md || '')
-    .replace(/^ {0,3}(?:\${2,}([\s\S]*?)^\s*\${2,}|(`{3,}|~{3,})[ \t]*(?:math|katex|latex)\b[^\n]*\n([\s\S]*?)^ {0,3}\2[`~]*[ \t]*)/gim, (m, d1, f, d2) =>
-      '\nEquation: ' + latexToSpoken((d1 || d2 || '').trim()) + '.\n')
-    .replace(/^ {0,3}(`{3,}|~{3,})[ \t]*(?:graph|plot)\b[^\n]*\n([\s\S]*?)^ {0,3}\1[`~]*[ \t]*/gim, (m, f, g) => '\n' + graphToSpoken(g) + '.\n')
-    .replace(/^ {0,3}(`{3,}|~{3,})[ \t]*(circuit|forces)\b[^\n]*\n([\s\S]*?)^ {0,3}\1[`~]*[ \t]*/gim, (m, f, kind) =>
-      (kind.toLowerCase() === 'circuit' ? '\nCircuit diagram.\n' : '\nForce diagram.\n'))
-    .replace(DIAGRAM_BLOCK, '\nDiagram.\n')
-    .replace(MOLECULE_BLOCK, (m) => { const n = /^[ \t]*name[ \t]*:[ \t]*(.+)$/im.exec(m); return n ? `\nMolecule: ${n[1].trim()}.\n` : '\nMolecule.\n'; })
-    .replace(/(?<!\\)\$([^\s$](?:[^$]*?[^\s$])?)\$/g, (m, eq) => (/^\d+(?:[.,]\d+)?$/.test(eq) ? eq + ' dollars' : ' ' + latexToSpoken(eq) + ' '))
-    .replace(/(?<!\\)<img\b[^>]*?\balt\s*=\s*"([^"]*)"[^>]*>/gi, '$1')
-    .replace(/(?<!\\)<br\s*\/?>/gi, ', ')
-    .replace(/(?<!\\)<\/t[hd]>/gi, ', ')
-    .replace(/(?<!\\)<\/tr>/gi, '\n')
-    .replace(/(?<!\\)<\/?[A-Za-z][^<>]*>/g, '')
-    .replace(/&(amp|lt|gt|quot|#39);/g, (m, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" }[e]))
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
-    .replace(/^\s*\|?\s*:?-{3,}.*$/gm, '')
-    .replace(/\|/g, ', ')
-    .replace(/^\s*([-*+]|\d+\.)\s+/gm, '')
-    .replace(/^\s*>\s?/gm, '')
-    .replace(/^\s*(\* \* \*|\*\*\*|---)\s*$/gm, '')
-    .replace(/(\*\*|__|~~|\*|_|`)/g, '')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
-}
-
-/** Cut a text into pieces of at most `max` characters at sentence ends (Chrome cuts off long pieces). */
-export function pieces(text, max = 220) {
-  const out = [];
-  for (const para of text.split(/\n\s*\n/)) {
-    const sentences = para.replace(/\s+/g, ' ').trim().match(/[^.!?…]+[.!?…]+["'”’)]*|\S[^.!?…]*$/g) || [];
-    let cur = '';
-    for (let s of sentences) {
-      s = s.trim();
-      while (s.length > max) { out.push(s.slice(0, max)); s = s.slice(max); }
-      if (cur && cur.length + 1 + s.length > max) { out.push(cur); cur = ''; }
-      cur = cur ? cur + ' ' + s : s;
-    }
-    if (cur) out.push(cur);
-  }
-  return out.filter((x) => x.trim());
-}
+export { plainText, pieces };
 
 const synth = () => (typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null);
 function voices() {

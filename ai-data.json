@@ -73,5 +73,39 @@
   "targon",
   "inferencenet"
  ],
- "free_model": "openrouter/free"
+ "free_model": "openrouter/free",
+ "providers": {
+  "openai": {
+   "name": "OpenAI",
+   "env": "OPENAI_API_KEY",
+   "base": "https://api.openai.com/v1",
+   "keys_url": "https://platform.openai.com/api-keys",
+   "or_prefix": "openai/",
+   "hint": "sk-…"
+  },
+  "anthropic": {
+   "name": "Anthropic (Claude)",
+   "env": "ANTHROPIC_API_KEY",
+   "base": "https://api.anthropic.com/v1",
+   "keys_url": "https://console.anthropic.com/settings/keys",
+   "or_prefix": "anthropic/",
+   "hint": "sk-ant-…"
+  },
+  "google": {
+   "name": "Google (Gemini)",
+   "env": "GOOGLE_API_KEY",
+   "base": "https://generativelanguage.googleapis.com/v1beta/openai",
+   "keys_url": "https://aistudio.google.com/apikey",
+   "or_prefix": "google/",
+   "hint": "AIza…"
+  },
+  "xai": {
+   "name": "xAI (Grok)",
+   "env": "XAI_API_KEY",
+   "base": "https://api.x.ai/v1",
+   "keys_url": "https://console.x.ai",
+   "or_prefix": "x-ai/",
+   "hint": "xai-…"
+  }
+ }
 }

@@ -1,6 +1,6 @@
-// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 1.12.26.
+// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 1.13.23.
 // The writing itself is never here (it is in IndexedDB); this only caches the app's own files.
-const CACHE = 'kalamo-mobile-1.12.26';
+const CACHE = 'kalamo-mobile-1.13.23';
 const FILES = [
  "./",
  "ai-data.json",
@@ -10,9 +10,12 @@ const FILES = [
  "icons/kalamo-512.png",
  "index.html",
  "js/ai.js",
+ "js/ai_common.js",
  "js/binder.js",
  "js/camera.js",
  "js/chat.js",
+ "js/chat_pictures.js",
+ "js/chat_store.js",
  "js/cloud.js",
  "js/config.js",
  "js/dictate.js",
@@ -22,18 +25,22 @@ const FILES = [
  "js/elements.js",
  "js/findbar.js",
  "js/fontpick.js",
+ "js/fonts_core.js",
  "js/footnotes.js",
  "js/gallery.js",
  "js/history.js",
  "js/imports.js",
  "js/insert.js",
  "js/jobprompts.js",
+ "js/libraries.js",
  "js/library.js",
  "js/links.js",
  "js/main.js",
+ "js/mask_core.js",
  "js/mathguide.js",
  "js/mathvoice.js",
  "js/mentions.js",
+ "js/mentions_core.js",
  "js/modelpick.js",
  "js/moredocs.js",
  "js/oauth.js",
@@ -41,10 +48,12 @@ const FILES = [
  "js/olddoc.js",
  "js/onedrive.js",
  "js/pages.js",
+ "js/pdf_common.js",
  "js/pdfread.js",
  "js/picturegen.js",
  "js/picturemask.js",
  "js/pictures.js",
+ "js/pkce_oauth.js",
  "js/print.js",
  "js/projects.js",
  "js/readaloud.js",
@@ -57,16 +66,22 @@ const FILES = [
  "js/settingsui.js",
  "js/setup.js",
  "js/share.js",
+ "js/speech_text.js",
  "js/stats.js",
  "js/storage.js",
  "js/sync.js",
+ "js/sync_reconcile.js",
  "js/textjobs.js",
  "js/update.js",
  "js/util.js",
  "js/vfs.js",
+ "js/words.js",
  "js/write.js",
+ "js/write_bars.js",
+ "js/write_lock.js",
  "js/zip.js",
  "manifest.webmanifest",
+ "themes.css",
  "vendor/kalamo-editor.js",
  "vendor/katex/LICENSE",
  "vendor/katex/fonts/KaTeX_AMS-Regular.ttf",
@@ -344,7 +359,8 @@ self.addEventListener('activate', (e) => {
 // the prompts, examples and a reload had nothing to come from (test round 17 Nov 2026). The app asks for a check at
 // every start: whatever is missing is fetched again (when there is a connection) and the answer says what is still
 // missing.
-async function repair() {
+let repairChain = Promise.resolve();
+async function doRepair() {
   const c = await caches.open(CACHE);
   const missing = [];
   for (const f of FILES) { if (!(await c.match(f, { ignoreSearch: true }))) missing.push(f); }
@@ -352,10 +368,15 @@ async function repair() {
   for (const f of missing) { try { await c.add(fresh(f)); } catch (err) { still.push(f); } }
   return { missing: missing.length, still: still.length };
 }
+function repair() {
+  const p = repairChain.then(() => doRepair(), () => doRepair());
+  repairChain = p;
+  return p;
+}
 self.addEventListener('message', (e) => {
   if (!e.data) return;
   if (e.data.type === 'SKIP_WAITING') self.skipWaiting();
-  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '1.12.26', ...r })));
+  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '1.13.23', id: e.data.id, ...r })));
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);

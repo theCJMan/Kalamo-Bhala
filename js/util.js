@@ -1,5 +1,7 @@
 // Small helpers shared by every screen: building elements, sheets (bottom panels), dialogs, toasts, names, word counts.
 // Mirrors the rules of the desktop's kalamo/store.py so a library written here opens unchanged on the desktop.
+import { countWords as _countWords } from './words.js';
+export const countWords = _countWords;
 
 /** h('div', {class: 'x', onclick}, child, ...) -> element. Strings become text (never HTML). */
 export function h(tag, attrs, ...kids) {
@@ -54,6 +56,14 @@ const ICONS = {
   insert: 'M12 4v10M7.5 9.5L12 14l4.5-4.5M5 19h14',
   lock: 'M6 11h12v9.5H6zM8.5 11V8a3.5 3.5 0 017 0v3M12 14.5v2.5',
   unlock: 'M6 11h12v9.5H6zM8.5 11V8a3.5 3.5 0 016.9-.8M12 14.5v2.5',
+  'align-left': 'M4 6h16M4 10h11M4 14h16M4 18h11',
+  'align-center': 'M4 6h16M7 10h10M4 14h16M7 18h10',
+  'align-right': 'M4 6h16M9 10h11M4 14h16M9 18h11',
+  'align-justify': 'M4 6h16M4 10h16M4 14h16M4 18h16',
+  retry: 'M20 12a8 8 0 11-2.3-5.7L20 8.5M20 4v4.5h-4.5',
+  speaker: 'M4.5 9.5h3.5l4.5-4v13l-4.5-4H4.5zM16 9a4.5 4.5 0 010 6M18.5 6.5a8 8 0 010 11',
+  discard: 'M12 4a8 8 0 100 16 8 8 0 000-16zM6.3 6.3l11.4 11.4',
+  copy: 'M9 9h10v11H9zM5 15H4V5h10v1',
 };
 export function icon(name, cls = 'ic') {
   const ns = 'http://www.w3.org/2000/svg';
@@ -74,9 +84,9 @@ export function toast(msg, kind = '') {
   let box = document.getElementById('toasts');
   if (!box) { box = h('div', { id: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
   toastTimers.forEach(clearTimeout);
-  const t = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, msg);
+  const t = h('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status', onclick: () => { toastTimers.forEach(clearTimeout); t.remove(); } }, msg);
   box.replaceChildren(t);
-  toastTimers = [setTimeout(() => t.classList.add('out'), kind === 'error' ? 6000 : 2600), setTimeout(() => t.remove(), kind === 'error' ? 6500 : 3100)];
+  toastTimers = [setTimeout(() => t.classList.add('out'), kind === 'error' ? 10000 : 2600), setTimeout(() => t.remove(), kind === 'error' ? 10500 : 3100)];
 }
 
 // ---------- Back (Android's Back button and edge swipe) ----------
@@ -278,8 +288,8 @@ export function varHints(field, vars) {
   return hide;
 }
 
-export function button(label, onclick, cls = '') {
-  return h('button', { type: 'button', class: `btn ${cls}`.trim(), onclick }, label);
+export function button(label, onclick, cls = '', attrs = null) {
+  return h('button', { type: 'button', class: `btn ${cls}`.trim(), onclick, ...(attrs || {}) }, label);
 }
 
 /** Ask for a line of text. Resolves to the text, or null when cancelled. */
@@ -328,9 +338,9 @@ export class NameError extends Error {}
 
 export function cleanName(name) {
   const n = String(name || '').replace(BAD_CHARS, '').trim().replace(/[. ]+$/, '');
-  if (!n) throw new NameError('Please enter a name. Characters Windows does not allow (< > : " / \\ | ? *) are removed.');
+  if (!n) throw new NameError('Please enter a name. Characters not allowed in file names (< > : " / \\ | ? *) are removed.');
   if (n.startsWith('.')) throw new NameError('Names cannot start with a dot.');
-  if (RESERVED.has(n.split('.')[0].toUpperCase())) throw new NameError(`'${n}' is a reserved Windows name. Please choose another.`);
+  if (RESERVED.has(n.split('.')[0].toUpperCase())) throw new NameError(`'${n}' is a reserved file name. Please choose another.`);
   if (n.length > 120) throw new NameError('That name is too long (120 characters at most).');
   return n;
 }
@@ -344,18 +354,6 @@ export const docTitle = (name) => name.replace(/\.(md|txt)$/i, '');
 /** Natural sort key compare: "Chapter 2" before "Chapter 10". */
 export function natural(a, b) {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-}
-
-const HTML_TAG = /(?<!\\)<\/?[A-Za-z][^<>]*>/g;
-const MD_RULE = /^[ \t]*(?:\*[ \t]*){3,}$|^[ \t]*(?:-[ \t]*){3,}$|^[ \t]*(?:_[ \t]*){3,}$/gm;
-const MD_LINE_MARKS = /^[ \t]*(?:#{1,6}|>+|[-+*]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?[ \t]+/gm;
-const MD_ONLY_MARKS = /^[*_~`#>|]+$/;
-/** Words as a writer counts them (kalamo/store.py count_words). */
-export function countWords(text) {
-  const t = String(text || '').replace(HTML_TAG, ' ').replace(MD_RULE, ' ').replace(MD_LINE_MARKS, ' ').replace(/\\\n/g, ' ');
-  let n = 0;
-  for (const w of t.split(/\s+/)) if (w && !MD_ONLY_MARKS.test(w)) n++;
-  return n;
 }
 
 export const fmtWords = (n) => `${(n || 0).toLocaleString('en')} word${n === 1 ? '' : 's'}`;

@@ -2,7 +2,8 @@
 // The cloud folder chooser is shared with Settings.
 import { h, icon, toast, sheet, button, ask, go } from './util.js';
 import * as sync from './sync.js';
-import { providerFor, syncedWith, takeAfterSignIn } from './storage.js';
+import { provider, providerFor, cloudFolder, syncedWith, takeAfterSignIn, findCloudFolderConflict } from './storage.js';
+import { NeedSignIn } from './cloud.js';
 import * as L from './library.js';
 import * as ai from './ai.js';
 import { kvSet, kvGet, storageMode, googleClientId, getKey, setKey } from './settings.js';
@@ -31,7 +32,7 @@ export function mountSetup(root, step) {
     let pick = after.startsWith('choose:') ? after.slice(7) : storageMode() || 'drive';
     if (providerFor(pick) && !providerFor(pick).configured()) pick = 'drive';
     const phone = h('button', { type: 'button', class: 'choice' }, icon('phone'), h('div', {}, h('b', {}, 'On this phone'), h('span', {}, 'Private to this phone. Nothing leaves it except what you send to AI.')));
-    const cloud = h('button', { type: 'button', class: 'choice' }, icon('cloud'), h('div', {}, h('b', {}, 'Google Drive'), h('span', {}, 'The same library as your desktop: keep the desktop library in the Google Drive folder on your PC.')));
+    const cloud = h('button', { type: 'button', class: 'choice' }, icon('cloud'), h('div', {}, h('b', {}, 'Google Drive'), h('span', {}, 'Sync your library through Google Drive with Kalamo Desktop. Kalamo only accesses its own folders.')));
     // OneDrive and Dropbox: offered once their app is registered (config.js), else "Coming soon"
     const others = OTHER_CLOUDS.map(providerFor).map((Q) => {
       const b = h('button', { type: 'button', class: 'choice', disabled: !Q.configured() }, icon('cloud'), h('div', {}, h('b', {}, Q.label),
@@ -114,11 +115,24 @@ async function firstLibrary() {
 
 /** Use a cloud folder as the library: the phone's copy is merged into it (nothing on either side is deleted). */
 export async function useCloudFolder(P, f) {
+  const curId = kvGet('active_library_id', 'default') || 'default';
+  const conflict = findCloudFolderConflict(P.key, f?.id, curId);
+  if (conflict) {
+    const msg = `That ${P.short} folder is already used by library "${conflict.name}". Each library must use its own separate Cloud Sync folder.`;
+    toast(msg, 'error');
+    throw new Error(msg);
+  }
+  const prevP = provider();
+  const prevF = cloudFolder();
+  if (prevP && prevF?.id && prevP.key !== P.key) {
+    await sync.writeHandoff(prevP, prevF.id, P, f?.name || '');
+  }
   const where = `${P.key}:${f.id}`;
   if (syncedWith() !== where) await sync.forgetDrive();   // the cloud ids the phone knew belong to another folder
   await kvSet(P.folderKey, f);
   await kvSet('synced_with', where);
   await kvSet('storage', P.key);
+  sync.dismissMismatch();
   toast(`Connecting to ${P.label}…`);
   await sync.syncNow();
   const st = sync.getStatus();
@@ -135,6 +149,18 @@ export function chooseCloudFolder(P) {
     let done = false;
     const finish = (v) => { if (done) return; done = true; resolve(v); s.close('done'); };
     const here = () => trail[trail.length - 1];
+    const cloudSyncName = (raw) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return '';
+      if (/[_\-\s]cloudsync$/i.test(clean)) return clean.replace(/[_\-\s]cloudsync$/i, '_CloudSync');
+      if (/cloudsync$/i.test(clean)) return clean;
+      return `${clean}_CloudSync`;
+    };
+    async function makeFolder(name) {
+      const finalName = cloudSyncName(name);
+      if (!finalName) return;
+      try { const f = await P.createFolder(finalName, here().id); trail.push({ id: f.id, name: f.name }); load(); } catch (e) { toast(e.message, 'error'); }
+    }
     async function load() {
       crumbs.textContent = trail.map((t) => t.name).join(' › ');
       listEl.replaceChildren(h('p', { class: 'note', style: { padding: '12px 16px' } }, 'Loading…'));
@@ -143,21 +169,41 @@ export function chooseCloudFolder(P) {
         const rows = [];
         if (trail.length > 1) rows.push(h('button', { type: 'button', class: 'item', onclick: () => { trail.pop(); load(); } }, icon('back'), h('div', { class: 't' }, h('b', {}, 'Up'))));
         for (const f of kids) rows.push(h('button', { type: 'button', class: 'item', onclick: () => { trail.push({ id: f.id, name: f.name }); load(); } }, icon('folder'), h('div', { class: 't' }, h('b', {}, f.name)), icon('chevron')));
-        if (!kids.length) rows.push(h('p', { class: 'note', style: { padding: '12px 16px' } }, 'No folders here.'));
+        if (!kids.length) {
+          if (P.key === 'drive' && trail.length === 1) {
+            rows.push(
+              h('p', { class: 'note', style: { padding: '12px 16px' } }, 'No Kalamo folders in Google Drive yet. Create one below, or sync from Kalamo Desktop first so it appears here.'),
+              h('div', { style: { padding: '0 16px 12px' } }, button([icon('plus'), "Create 'Kalamo Library_CloudSync' folder"], () => makeFolder('Kalamo Library_CloudSync'), 'wide')),
+            );
+          } else {
+            rows.push(h('p', { class: 'note', style: { padding: '12px 16px' } }, 'No folders here.'));
+          }
+        }
         listEl.replaceChildren(...rows);
       } catch (e) {
-        listEl.replaceChildren(h('p', { class: 'note', style: { padding: '12px 16px', color: 'var(--danger)' } }, e.message));
+        if (e instanceof NeedSignIn) {
+          listEl.replaceChildren(
+            h('p', { class: 'note', style: { padding: '12px 16px', color: 'var(--danger)' } }, e.message),
+            h('div', { style: { padding: '0 16px 12px' } },
+              button(`Sign in to ${P.label}`, () => P.signIn({ returnTo: location.hash || '#/settings/folders', then: `choose:${P.key}` }), 'primary wide')),
+          );
+        } else {
+          listEl.replaceChildren(h('p', { class: 'note', style: { padding: '12px 16px', color: 'var(--danger)' } }, e.message));
+        }
       }
     }
+    const pickerNote = P.key === 'drive'
+      ? 'For your privacy, Kalamo only sees folders it creates in Google Drive. Pick a Kalamo folder synced from your desktop, or create a new one.'
+      : `Pick the folder that holds your project folders (the desktop's library folder inside ${P.label}), or make a new one.`;
     const s = sheet({
       title: 'Choose the library folder', tall: true,
-      body: h('div', {}, h('p', { class: 'note' }, `Pick the folder that holds your project folders (the desktop's library folder inside ${P.label}), or make a new one.`), crumbs, listEl),
+      body: h('div', {}, h('p', { class: 'note' }, pickerNote), crumbs, listEl),
       onClose: () => { if (!done) { done = true; resolve(null); } },
       actions: [
         button('New folder', async () => {
-          const n = await ask('New folder', { label: 'Name', value: 'Kalamo Library', ok: 'Create' });
+          const n = await ask('New folder', { label: 'Name (ends with _CloudSync)', value: 'Kalamo Library_CloudSync', ok: 'Create' });
           if (!n) return;
-          try { const f = await P.createFolder(n.trim(), here().id); trail.push({ id: f.id, name: f.name }); load(); } catch (e) { toast(e.message, 'error'); }
+          await makeFolder(n.trim());
         }, 'ghost'),
         button('Use this folder', () => {
           if (trail.length === 1) { toast(`Please choose or make a folder inside ${P.rootName}.`, 'error'); return; }

@@ -183,8 +183,8 @@ export function startImport(pid, parent) {
 }
 
 function needKey() {
-  if (getKey()) return false;
-  toast('Reading photos needs your OpenRouter key: Settings → OpenRouter key.', 'error');
+  if (ai.hasKeyFor(importModel())) return false;
+  toast('Reading photos needs an AI API key: Settings → AI & keys.', 'error');
   return true;
 }
 
@@ -281,7 +281,8 @@ export async function importDocuments(pid, parent) {
   const model = importModel();
   const { info, each } = hasPdf ? await perPicture(model) : { info: null, each: null };
   const choice = await new Promise((resolve) => {
-    const aiBox = h('input', { type: 'checkbox', checked: !!getKey(), disabled: !getKey() });
+    const hasImportKey = ai.hasKeyFor(model);
+    const aiBox = h('input', { type: 'checkbox', checked: hasImportKey, disabled: !hasImportKey });
     let out = null;
     const s = sheet({
       title: 'Import documents',
@@ -289,8 +290,8 @@ export async function importDocuments(pid, parent) {
         h('p', {}, files.length === 1 ? 'Each file becomes one document in this folder:' : `${files.length} files; each becomes one document in this folder:`),
         h('ul', { class: 'file-list' }, files.map((f) => h('li', {}, f.name, h('small', { class: 'muted' }, ` · ${Math.max(1, Math.round(f.size / 1024)).toLocaleString('en')} KB`)))),
         hasPdf ? h('label', { class: 'check' }, aiBox, h('span', {}, 'PDF pages without text (scans): let the AI read them',
-          h('small', { class: 'muted' }, getKey() ? `${info?.name || model}, ${each != null ? 'about ' + ai.money(each) + ' a page' : 'the cost is shown when it is done'}. Unticked, such pages come in as pictures.`
-            : 'Needs your OpenRouter key (Settings). Such pages come in as pictures.'))) : null,
+          h('small', { class: 'muted' }, hasImportKey ? `${info?.name || model}, ${each != null ? 'about ' + ai.money(each) + ' a page' : 'the cost is shown when it is done'}. Unticked, such pages come in as pictures.`
+            : 'Needs an AI API key (Settings → AI & keys). Such pages come in as pictures.'))) : null,
         h('p', { class: 'muted small' }, 'It runs in the background: you can go on writing.')),
       onClose: () => resolve(out),
       actions: [button('Cancel', () => s.close('done'), 'ghost'), button('Import', () => { out = { ai: aiBox.checked }; s.close('done'); }, 'primary')],
@@ -346,7 +347,7 @@ async function readPdf(T, pid, file, pics, useAi) {
     if (T.stopped) { toast(`${file.name}: stopped before anything was read. Nothing was imported.`); return { md: null }; }
     const model = importModel();
     const { info } = await perPicture(model);
-    const scans = useAi && getKey() ? pdf.pages.filter((p) => p.scanned) : [];
+    const scans = useAi && ai.hasKeyFor(model) ? pdf.pages.filter((p) => p.scanned) : [];
     T.stopNote = 'Stopping… the pages already read are kept.';
     let cost = 0, cut = pdf.total, done = 0;
     for (const [i, p] of scans.entries()) {

@@ -8,6 +8,11 @@ export const setKey = (k, how = 'pasted') => Promise.all([kvSet('openrouter_key'
 export const clearKey = () => Promise.all([kvDel('openrouter_key'), kvDel('openrouter_key_how')]);
 export const keyHow = () => kvGet('openrouter_key_how', '');
 
+export const getProviderKey = (pid) => (!pid || pid === 'openrouter' ? getKey() : String(kvGet(`provider_key_${pid}`, '') || '').trim());
+export const setProviderKey = (pid, k) => (!pid || pid === 'openrouter' ? setKey(k) : kvSet(`provider_key_${pid}`, String(k || '').trim()));
+export const clearProviderKey = (pid) => (!pid || pid === 'openrouter' ? clearKey() : kvDel(`provider_key_${pid}`));
+export const configuredProviders = (pids = []) => Array.from(pids).filter((pid) => !!getProviderKey(pid));
+
 /** 'phone' | 'drive' (Google Drive) | 'onedrive' | 'dropbox' | null (setup not done). The cloud ones: storage.js */
 export const storageMode = () => kvGet('storage', null);
 export const driveFolder = () => kvGet('drive_folder', null);   // {id, name, path}
@@ -50,11 +55,12 @@ export const TOOLS = [['math', 'Maths', 'Formulas and symbols, geometry and tari
   ['draw', 'Drawing (Excalidraw)', 'Sketches and callouts on photos']];
 export const toolOn = (kind) => kvGet('tools_' + kind, 'on') !== 'off';
 export const startView = () => kvGet('start_view', 'projects');   // projects | last
+export const multiLibraryOn = () => kvGet('multi_library', 'off') === 'on';   // App-level setting (B35)
 export const chatContext = () => { const n = Number(kvGet('chat_context', 6)); return Number.isFinite(n) ? Math.max(0, Math.min(50, Math.round(n))) : 6; };
-/** Reset settings: the look, spelling, start and AI choices; the writing, storage, sign-ins and key stay. */
+/** Reset library settings: look, spelling, tools and AI choices; Global settings (start_view, multi_library), writing, storage, sign-ins and keys stay. */
 export async function resetSettings() {
   const { kvDel } = await import('./vfs.js');
-  for (const k of ['scheme', 'theme', 'text_size', 'spellcheck', 'spell_lang', 'start_view', 'chat_context', 'chat_model', 'import_model', 'picture_model', 'picture_count', 'tools_math', 'tools_sci', 'tools_graph', 'tools_draw']) await kvDel(k);
+  for (const k of ['scheme', 'theme', 'text_size', 'spellcheck', 'spell_lang', 'chat_context', 'chat_model', 'import_model', 'picture_model', 'picture_count', 'tools_math', 'tools_sci', 'tools_graph', 'tools_draw']) await kvDel(k);
 }
 export { kvGet, kvSet };
 

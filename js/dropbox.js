@@ -16,6 +16,7 @@
 import { CONFIG } from './config.js';
 import { kvGet, kvSet } from './settings.js';
 import { NeedSignIn, CloudError, decodeText } from './cloud.js';
+import { createPkceClient } from './pkce_oauth.js';
 
 export const key = 'dropbox';
 export const label = 'Dropbox';
@@ -29,126 +30,57 @@ export const folderKey = 'dropbox_folder';
 // The narrowest scopes for what the sync does: list and read (metadata.read, content.read), write, make folders,
 // move and delete (content.write), and the account name for Settings (account_info.read).
 export const SCOPE = 'account_info.read files.metadata.read files.content.read files.content.write';
-const TOKEN = 'dropbox_token';             // {access_token, expires_at, refresh_token}
-const SAVED = 'kalamo.dbxauth';            // sessionStorage, only while the phone is at Dropbox's sign-in page
 
 export const appKey = () => CONFIG.DROPBOX_APP_KEY || '';
 /** Dropbox is offered only once the Dropbox app is registered and its app key built in (config.js). */
 export const configured = () => !!appKey();
 
-const tok = () => kvGet(TOKEN, null);
-const accessOk = (t) => !!(t && t.access_token && t.expires_at > Date.now() + 60000);
-const refreshOk = (t) => !!(t && t.refresh_token);
-export const signedIn = () => accessOk(tok()) || refreshOk(tok());
+const auth = createPkceClient({
+  providerName: 'Dropbox',
+  serviceLabel: 'Dropbox',
+  tokenKey: 'dropbox_token',
+  savedKey: 'kalamo.dbxauth',
+  statePrefix: 'db',
+  clientId: appKey,
+  configured,
+  authUrl: () => CONFIG.DROPBOX_AUTH,
+  tokenUrl: () => `${CONFIG.DROPBOX_API}/oauth2/token`,
+  authParams: ({ challenge, state, clientId, redirectUri }) => ({
+    client_id: clientId, response_type: 'code', redirect_uri: redirectUri, state,
+    code_challenge: challenge, code_challenge_method: 'S256', token_access_type: 'offline', scope: SCOPE,
+  }),
+  tokenParams: (params) => ({ client_id: appKey(), ...params }),
+  defaultExpiresIn: 14400,
+  afterSignIn: async () => {
+    try {
+      const a = await call('rpc', 'users/get_current_account', null);
+      const name = a?.email || a?.name?.display_name || '';
+      if (name) await kvSet('dropbox_account', name);
+    } catch (e) { /* only the name shown in Settings */ }
+  },
+});
+
+export const signedIn = () => auth.signedIn();
 export const account = () => kvGet('dropbox_account', '');
 /** Never on a tap: the pass renews itself with the refresh token (no window, no leaving the page). */
 export const needsRenewal = () => false;
 export const preload = () => {};
-
-const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-
-/**
- * From a tap. With a refresh token that still works, renews quietly and resolves. Otherwise the page goes to
- * Dropbox's sign-in and comes back to #returnTo (finishSignIn at start-up); `then` is handed to that page.
- */
-export async function signIn(opts = {}) {
-  if (!configured()) throw new CloudError('Dropbox is not set up yet in this version of Kalamo.');
-  if (refreshOk(tok())) {
-    try { await renew(); return true; } catch (e) { if (!(e instanceof NeedSignIn)) throw e; }
-  }
-  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
-  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
-  const state = 'db' + b64url(crypto.getRandomValues(new Uint8Array(18)));
-  const returnTo = opts.returnTo != null ? opts.returnTo : location.hash;
-  sessionStorage.setItem(SAVED, JSON.stringify({ verifier, state, returnTo, then: opts.then || '', at: Date.now() }));
-  try { if (window.kalamoFlush) await window.kalamoFlush(); } catch (e) { /* the writing is saved as it is typed anyway */ }
-  const q = new URLSearchParams({ client_id: appKey(), response_type: 'code', redirect_uri: CONFIG.APP_URL, state,
-    code_challenge: challenge, code_challenge_method: 'S256', token_access_type: 'offline', scope: SCOPE });
-  location.assign(`${CONFIG.DROPBOX_AUTH}?${q}`);
-  return new Promise(() => {});   // the page leaves
-}
-
-/**
- * Called at start-up, before "Sign in with OpenRouter" looks at the address. Returns null (not a Dropbox sign-in
- * coming back), or {ok, message, returnTo, then}.
- */
-export async function finishSignIn() {
-  let saved = null;
-  try { saved = JSON.parse(sessionStorage.getItem(SAVED) || 'null'); } catch (e) { saved = null; }
-  if (!saved) return null;
-  const u = new URL(location.href);
-  if (!u.searchParams.has('code') && !u.searchParams.has('error')) return null;
-  if (u.searchParams.get('state') !== saved.state) return null;   // not ours (OpenRouter's or Microsoft's sign-in)
-  sessionStorage.removeItem(SAVED);
-  const out = { returnTo: saved.returnTo || '', then: saved.then || '' };
-  history.replaceState(null, '', CONFIG.APP_URL + out.returnTo);
-  if (Date.now() - saved.at > 15 * 60000) return { ...out, ok: false, message: 'This Dropbox sign-in is old. Please start it again.' };
-  const code = u.searchParams.get('code');
-  if (!code) {
-    const err = u.searchParams.get('error') || '';
-    return { ...out, ok: false, message: err === 'access_denied' ? 'Dropbox sign-in was cancelled or not allowed. You can try again.'
-      : `Dropbox did not sign you in (${err || 'no code'}). You can try again.` };
-  }
-  try {
-    await tokenRequest({ grant_type: 'authorization_code', code, redirect_uri: CONFIG.APP_URL, code_verifier: saved.verifier }, true);
-  } catch (e) {
-    return { ...out, ok: false, message: `Could not finish the Dropbox sign-in (${e.message}). Please try again.` };
-  }
-  try {
-    const a = await call('rpc', 'users/get_current_account', null);
-    const name = a?.email || a?.name?.display_name || '';
-    if (name) await kvSet('dropbox_account', name);
-  } catch (e) { /* only the name shown in Settings */ }
-  return { ...out, ok: true };
-}
+export const signIn = (opts = {}) => auth.signIn(opts);
+export const finishSignIn = () => auth.finishSignIn();
 
 /** Signs out on this phone and withdraws the refresh token at Dropbox (it would otherwise last until removed). */
 export async function signOut() {
-  const t = tok();
-  if (accessOk(t)) {
+  const t = auth.tok();
+  if (auth.accessOk(t)) {
     try {
       await fetch(`${CONFIG.DROPBOX_API}/2/auth/token/revoke`, { method: 'POST', headers: { Authorization: `Bearer ${t.access_token}` } });
     } catch (e) { /* offline: the token is forgotten here anyway */ }
   }
-  await kvSet(TOKEN, null);
+  await auth.clearToken();
   await kvSet('dropbox_account', '');
 }
 
-async function tokenRequest(params, fresh) {
-  let r;
-  try {
-    r = await fetch(`${CONFIG.DROPBOX_API}/oauth2/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ client_id: appKey(), ...params }) });
-  } catch (e) {
-    throw new CloudError(`Could not reach Dropbox (${e.message}).`, 0);
-  }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.access_token) {
-    if (r.status === 400 || r.status === 401) {   // invalid_grant: the refresh token was withdrawn
-      if (!fresh) await kvSet(TOKEN, null);
-      throw new NeedSignIn('The Dropbox sign-in ran out. Tap to sign in to Dropbox again.');
-    }
-    throw new CloudError(`Dropbox answered HTTP ${r.status}.`, r.status);
-  }
-  const old = fresh ? {} : (tok() || {});
-  const t = { access_token: j.access_token, expires_at: Date.now() + (Number(j.expires_in) || 14400) * 1000,
-    refresh_token: j.refresh_token || old.refresh_token || '' };   // a refresh gives no new refresh token
-  await kvSet(TOKEN, t);
-  return t;
-}
-
-let renewing = null;
-function renew() {
-  const t = tok();
-  if (!refreshOk(t)) return Promise.reject(new NeedSignIn('Tap to sign in to Dropbox again.'));
-  if (!renewing) renewing = tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }).finally(() => { renewing = null; });
-  return renewing;
-}
-async function accessToken() {
-  const t = tok();
-  if (accessOk(t)) return t.access_token;
-  return (await renew()).access_token;
-}
+const accessToken = () => auth.accessToken();
 
 // ---------- Dropbox API v2 ----------
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -180,8 +112,7 @@ async function call(kind, route, arg, body, tries = 0) {
     throw new CloudError(`Could not reach Dropbox (${e.message}).`, 0);
   }
   if (r.status === 401 && tries === 0) {          // the pass was refused early: renew it once and try again
-    const t = tok();
-    if (t) await kvSet(TOKEN, { ...t, expires_at: 0 });
+    await auth.invalidateAccess();
     return call(kind, route, arg, body, 1);
   }
   if (r.status === 401) throw new NeedSignIn('Dropbox sign-in expired. Tap to sign in again.');

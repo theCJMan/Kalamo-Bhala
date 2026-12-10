@@ -17,7 +17,9 @@ export const folderKey = 'drive_folder';
 /** Always offered: a client ID is built in, and another one can be pasted in Settings. */
 export const configured = () => true;
 
-const SCOPE = 'https://www.googleapis.com/auth/drive';
+// Non-sensitive scope: only accesses files and folders created or opened by Kalamo's Google Cloud project.
+// Free Google verification for unlimited users, and shares access with Kalamo Desktop in the same project.
+export const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export const FOLDER = 'application/vnd.google-apps.folder';
 const DriveError = CloudError;
 export { NeedSignIn, DriveError };

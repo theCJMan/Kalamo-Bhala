@@ -52,6 +52,27 @@ export function syncedWith() {
   return old ? `drive:${old.id}` : null;
 }
 
+/** Safety rule (owner, 9 Dec 2026): no two libraries may share the same Cloud Sync folder. */
+export function findCloudFolderConflict(providerKey, folderId, excludeLibId = null) {
+  const p = providerFor(providerKey);
+  const fid = String(folderId || '').trim();
+  if (!p || !fid) return null;
+  const curId = kvGet('active_library_id', 'default') || 'default';
+  const list = kvGet('mobile_libraries', null);
+  const libs = Array.isArray(list) ? list : [];
+  if (!libs.some((x) => x.id === 'default')) {
+    libs.unshift({ id: 'default', name: 'Default Library', kv: {} });
+  }
+  for (const lib of libs) {
+    if (excludeLibId && lib.id === excludeLibId) continue;
+    const f = (lib.id === curId) ? kvGet(p.folderKey, null) : (lib.kv ? lib.kv[p.folderKey] : null);
+    if (f && String(f.id || '').trim() === fid) {
+      return { id: lib.id, name: lib.name || 'another library', folderName: f.name || fid };
+    }
+  }
+  return null;
+}
+
 // After a sign-in that left the page and came back (OneDrive, Dropbox), the page there carries on with this (one time only).
 let after = '';
 export const setAfterSignIn = (v) => { after = v || ''; };

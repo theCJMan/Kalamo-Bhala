@@ -23,10 +23,8 @@ import { h, icon, toast, sheet, button, ask, pushLayer, popLayer, nowIso, varHin
 import * as fs from './vfs.js';
 import * as ai from './ai.js';
 import { getKey, chatModel, pictureModel, kvSet, kvGet, chatContext } from './settings.js';
-import { savePicture, linkFrom } from './pictures.js';
 import * as PG from './picturegen.js';
-import { openMaskEditor } from './picturemask.js';
-import { openGallery, closeGallery } from './gallery.js';
+import { closeGallery } from './gallery.js';
 import { selectedDocs } from './runner.js';
 import { markdownToElement, markdownToDoc } from '../vendor/kalamo-editor.js';
 import { requestSync } from './main.js';
@@ -34,6 +32,13 @@ import { mentionList, findRefs, unknownRefs, expandRefs, loadCandidates } from '
 import { fetchChatPicture } from './sync.js';
 import { search as projectSearch } from './search.js';
 import { readAloud } from './readaloud.js';
+import {
+  chatToMarkdown, chatFromMarkdown, listChats, readChat, whenText,
+  varsIn, rewriteVars, passagesBlock, stampId, hex, saveChatToDisk,
+} from './chat_store.js';
+import { createChatPictures, pictureStyleSheet } from './chat_pictures.js';
+
+export { chatToMarkdown, chatFromMarkdown, listChats, rewriteVars, pictureStyleSheet };
 
 const contextTurns = () => chatContext();   // Settings → AI & keys → Chat memory (default 6, the desktop's CHAT_CONTEXT)
 const COMMANDS = [
@@ -67,96 +72,6 @@ export function putInDocument(ed, md, atEnd) {
   v.dispatch(st.tr.replaceRange(pos, pos, new Slice(frag, openStart, openEnd)).scrollIntoView());
   return true;
 }
-
-// ---------- the desktop's chat file format (kalamo/chat.py to_markdown) ----------
-const guard = (t) => String(t || '').replace(/<!-- kalamo-/g, '<!-- kalamo‑');
-function whenText(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const p = (x) => String(x).padStart(2, '0');
-  return `${p(d.getDate())} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-export function chatToMarkdown(chat) {
-  const head = { id: chat.id, created: chat.created, updated: chat.updated, model: chat.model || '' };
-  const out = [`# ${chat.title || 'Chat'}`, '', `<!-- kalamo-chat ${JSON.stringify(head)} -->`, ''];
-  for (const m of chat.messages) {
-    const meta = {};
-    for (const k of ['role', 'time', 'model', 'cost', 'provider', 'refs', 'vars', 'found', 'picture']) if (m[k] != null) meta[k] = m[k];
-    let label;
-    if (m.role === 'user') label = `**You** · ${whenText(m.time)}`;
-    else label = `**Assistant**${m.model ? ` (${m.model})` : ''} · ${whenText(m.time)}${typeof m.cost === 'number' ? ` · $${m.cost.toFixed(4)}` : ''}`;
-    out.push(`<!-- kalamo-msg ${JSON.stringify(meta)} -->`, label, '', guard(m.content).replace(/\s+$/, ''), '');
-  }
-  return out.join('\n').replace(/\s+$/, '') + '\n';
-}
-/** A chat file back into a chat (kalamo/chat.py from_markdown). Throws on a file that is not a Kalamo chat. */
-export function chatFromMarkdown(text) {
-  text = String(text || '').replace(/\r\n/g, '\n');
-  const hm = /^<!-- kalamo-chat (\{.*\}) -->$/m.exec(text);
-  if (!hm) throw new Error('Not a Kalamo chat file.');
-  const head = JSON.parse(hm[1]);
-  const titleLine = text.slice(0, hm.index).trim().split('\n')[0] || '';
-  const title = titleLine.startsWith('# ') ? titleLine.slice(2).trim() : 'Chat';
-  const re = /^<!-- kalamo-msg (\{.*\}) -->$/gm;
-  const marks = [...text.matchAll(re)];
-  const messages = marks.map((mk, i) => {
-    const meta = JSON.parse(mk[1]);
-    const body = text.slice(mk.index + mk[0].length, i + 1 < marks.length ? marks[i + 1].index : text.length);
-    let lines = body.replace(/^\n+/, '').split('\n');
-    if (lines.length && (lines[0].startsWith('**You**') || lines[0].startsWith('**Assistant**'))) lines = lines.slice(1);
-    const content = lines.join('\n').replace(/^\n+|\n+$/g, '').replace(/<!-- kalamo‑/g, '<!-- kalamo-');   // undo guard()
-    return { ...meta, content };
-  });
-  if (!head.id) throw new Error('Not a Kalamo chat file.');
-  return { id: head.id, title, created: head.created || null, updated: head.updated || null, model: head.model || '', messages };
-}
-const CHAT_FILE = /^\.kalamo\/chats\/([0-9]{8}-[0-9]{6}-[0-9a-f]{4})\.md$/;
-const when = (c) => Date.parse(c.updated || c.created || '') || 0;
-/** The library's saved chats on this phone, newest first: [{id, title, updated, messages, last}] */
-export function listChats() {
-  const out = [];
-  for (const e of fs.under('.kalamo/chats')) {
-    if (e.kind !== 'file' || !CHAT_FILE.test(e.path) || e.text == null) continue;
-    let c;
-    try { c = chatFromMarkdown(e.text); } catch (err) { continue; }
-    const last = [...c.messages].reverse().find((m) => m.role === 'user');
-    out.push({ id: c.id, title: c.title, updated: c.updated || c.created, messages: c.messages.length, last: last ? last.content.slice(0, 80) : '' });
-  }
-  return out.sort((a, b) => (when(b) - when(a)) || b.id.localeCompare(a.id));
-}
-function readChat(id) {
-  const t = fs.read(`.kalamo/chats/${id}.md`);
-  return t == null ? null : chatFromMarkdown(t);
-}
-
-// {{variables}} in a chat message (DECISIONS 16, the desktop's rewriteVars): each one becomes "the text in the <name>
-// tags below" and the text follows the message in <name>…</name>.
-const CHAT_VAR_RE = /\{\{\s*(before|after|selected_text|selected_documents)\s*\}\}/g;
-function varsIn(text) {
-  const out = [];
-  for (const m of String(text).matchAll(CHAT_VAR_RE)) if (!out.includes(m[1])) out.push(m[1]);
-  return out;
-}
-export function rewriteVars(text, vars) {
-  const used = varsIn(text);
-  if (!used.length) return text;
-  const body = text.replace(CHAT_VAR_RE, (_, name) => `the text in the <${name}> tags below`);
-  return body + '\n\n' + used.map((name) => `<${name}>\n${(vars[name] || '').replace(/\s+$/, '') || '(empty)'}\n</${name}>`).join('\n\n');
-}
-/** The project search passages of a desktop chat message, as the desktop sends them (kalamo/static/js/chat.js). */
-function passagesBlock(found) {
-  const q = (x) => String(x || '').replace(/"/g, "'");
-  return `Passages from the project "${q(found.project)}" that a word search found for this message. They may be incomplete: ` +
-    'if they do not answer the question, say so.\n\n' +
-    found.passages.map((p) => `<passage document="${q(String(p.path || '').replace(/\.(md|txt)$/i, ''))}"${p.heading ? ` heading="${q(p.heading)}"` : ''}>\n${String(p.text || '').replace(/\s+$/, '')}\n</passage>`).join('\n\n');
-}
-
-function stampId(withSeconds = true) {
-  const d = new Date();
-  const p = (x) => String(x).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${withSeconds ? p(d.getSeconds()) : ''}`;
-}
-const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(Math.ceil(n / 2))), (b) => b.toString(16).padStart(2, '0')).join('').slice(0, n);
 
 // ---------- which model ----------
 function defaultChatModel() {
@@ -211,6 +126,12 @@ export async function openChat(ctx, opts = {}) {
   // a saved prompt with its own model: this message goes to that model (the desktop's rule, owner 11 Nov 2026)
   const promptModel = h('div', { class: 'chat-prompt-model hidden' });
   const insertPop = h('button', { type: 'button', class: 'chat-insert-pop hidden', onmousedown: (e) => e.preventDefault(), onclick: () => insertSelection() }, icon('insert'), 'Insert in doc');
+  const pics = createChatPictures({
+    ctx, ed, S, getChat: () => chat, input, draw, setStatus,
+    makePicture: (desc, edit) => makePicture(desc, edit), putInDocument,
+  });
+  const { picBarEl, pictureInfo, paintPicBar, showGallery, pictureMarkdown, insertPicture, lastPicture, changePartOf, changePart } = pics;
+
   const el = h('div', { class: 'chat-screen', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Chat' },
     h('header', { class: 'bar' },
       titleEl, chatsBtn, modelBtn,
@@ -233,64 +154,6 @@ export async function openChat(ctx, opts = {}) {
   if (opts.edit) setTimeout(() => changePart(opts.edit), 0);
   else if (opts.gallery) setTimeout(() => showGallery(), 0);
   else setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 80);
-
-  // ---------- the picture bar: how many, the estimate, start from, all pictures ----------
-  function picBarEl() {
-    S.picBar = h('div', { class: 'pic-bar hidden', 'aria-label': 'Picture options' });
-    return S.picBar;
-  }
-  async function pictureInfo() {
-    const model = pictureModel();
-    if (!S.picInfo || S.picInfo.id !== model) S.picInfo = { id: model, info: await ai.infoFor(model) };
-    return S.picInfo.info;
-  }
-  function paintPicBar() {
-    const on = /^\/(image|picture)\b/i.test(input.value) || S.start.length > 0;
-    S.picBar.classList.toggle('hidden', !on || S.streaming);
-    if (!on) { S.picBar.replaceChildren(); return; }
-    const est = h('span', { class: 'pic-est' }, '…');
-    pictureInfo().then((info) => { est.textContent = PG.estimateText(info, S.count); }).catch(() => { est.textContent = ''; });
-    S.picBar.replaceChildren(
-      h('div', { class: 'pic-row' }, h('span', { class: 'small' }, 'How many'),
-        h('div', { class: 'chips pic-count', role: 'group', 'aria-label': 'How many pictures' }, [1, 2, 3, 4].map((i) => h('button', {
-          type: 'button', class: `chip${i === S.count ? ' on' : ''}`, 'aria-pressed': String(i === S.count), onmousedown: (e) => e.preventDefault(),
-          onclick: () => { S.count = i; kvSet('picture_count', i); paintPicBar(); } }, String(i)))),
-        h('button', { type: 'button', class: 'chip pic-gallery', onmousedown: (e) => e.preventDefault(), onclick: () => showGallery() }, icon('image', 'ic tiny'), 'All pictures…')),
-      h('div', { class: 'pic-row small muted' }, est),
-      S.start.length ? h('div', { class: 'pic-row pic-start', 'aria-label': 'Pictures to start from' }, h('span', { class: 'small' }, 'Start from'),
-        S.start.map((p) => {
-          const e = fs.get(`${ctx.pid}/${p}`);
-          const u = e?.blob ? pictureThumb(p, e.blob) : '';
-          return h('span', { class: 'pic-chip' }, u ? h('img', { src: u, alt: '' }) : null, h('span', {}, p.replace(/^images\//, '')),
-            h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Do not start from ${p}`, onmousedown: (ev) => ev.preventDefault(),
-              onclick: () => { S.start = S.start.filter((x) => x !== p); paintPicBar(); } }, icon('close', 'ic tiny')));
-        })) : '');
-  }
-  function pictureThumb(p, blob) {
-    const key = `start:${p}`;
-    if (!S.pictureUrls.has(key)) S.pictureUrls.set(key, URL.createObjectURL(blob));
-    return S.pictureUrls.get(key);
-  }
-  function showGallery() {
-    if (!ctx.pid) { toast('Open a project first.', 'error'); return; }
-    openGallery({ pid: ctx.pid, title: 'All pictures',
-      canInsert: () => !!(ed && ctx.rel),
-      onInsert: (path, alt) => {
-        putInDocument(ed, `![${alt}](${linkTo(path)})`, false);
-        ctx.changed();
-        toast('Inserted at the cursor in the document. The chat stays open.');
-      },
-      onChangePart: (path) => changePart(path),
-      onStartFrom: (path) => {
-        S.start = [path];
-        if (!/^\/(image|picture)\b/i.test(input.value)) input.value = '/image ';
-        paintPicBar();
-        setStatus('Now describe the new picture after /image, then send.');
-        input.focus();
-        input.setSelectionRange(input.value.length, input.value.length);
-      } });
-  }
-  const linkTo = (path) => linkFrom(ctx.rel, path);
 
   // ---------- saved chats: list and reopen ----------
   /** Show a saved chat in this screen, to continue it. Its pictures come from the phone, or from Drive when needed. */
@@ -383,7 +246,27 @@ export async function openChat(ctx, opts = {}) {
       m.role === 'assistant' && m.waiting ? h('div', { class: 'chat-body muted' }, m.content || 'Writing…') : bodyOf(m),
       m.refs && m.refs.length ? h('div', { class: 'chat-refs', 'aria-label': 'Referenced' }, m.refs.map((r) => h('span', { class: 'chat-ref' }, r.label))) : null,
       m.role === 'user' && m.found ? foundView(m.found) : null,
-      m.role === 'assistant' && !m.waiting && m.content ? h('div', { class: 'chat-actions' }, button('Read aloud', () => readAloud(m.content, { title: 'Chat reply' }), 'small ghost chat-read')) : null);
+      m.role === 'assistant' && !m.waiting && m.content ? h('div', { class: 'chat-actions' },
+        button('Insert in doc', () => insertReply(m), 'small chat-insert'),
+        !S.streaming ? button(icon('retry'), () => retryReply(m), 'small ghost chat-retry', { 'aria-label': 'Retry', title: 'Retry' }) : null,
+        button(icon('speaker'), () => readAloud(m.content, { title: 'Chat reply' }), 'small ghost chat-read', { 'aria-label': 'Read aloud', title: 'Read aloud' })) : null);
+  }
+  function insertReply(m) {
+    if (!ed || !ctx.rel) { toast('Open a document first.', 'error'); return; }
+    if (ctx.locked?.()) { toast('This document is locked.'); return; }
+    if (!putInDocument(ed, m.content, false)) return;
+    ctx.changed(); toast('Inserted in the document. The chat stays open.');
+  }
+  async function retryReply(m) {
+    const idx = S.streaming ? -1 : chat.messages.indexOf(m);
+    if (idx < 0) return;
+    let u = idx - 1;
+    while (u >= 0 && chat.messages[u].role !== 'user') u--;
+    if (u < 0) return;
+    const text = chat.messages[u].content;
+    chat.messages.splice(u, idx - u + 1);
+    S.touched = true; draw(); input.value = text;
+    await send();
   }
   /** Under a message: what the project search found (tap to see the passages that were sent). */
   function foundView(found) {
@@ -490,7 +373,7 @@ export async function openChat(ctx, opts = {}) {
       await makePicture(desc);
       return;
     }
-    if (!getKey()) { toast('Add your OpenRouter key first: Settings → OpenRouter key.', 'error'); return; }
+    if (!ai.hasKeyFor(chat.model)) { toast('Add your AI API key first: Settings → AI & keys.', 'error'); return; }
     const used = varsIn(text);
     if (used.includes('selected_text') && !selection) {
       setStatus('Nothing was selected when this chat opened. Select text in the document, then tap Chat in the bar under it.', true);
@@ -606,8 +489,8 @@ export async function openChat(ctx, opts = {}) {
    */
   async function makePicture(description, edit = null) {
     if (S.streaming) return;
-    if (!getKey()) { toast('Add your OpenRouter key first: Settings → OpenRouter key.', 'error'); return; }
     const model = pictureModel();
+    if (!ai.hasKeyFor(model)) { toast('Add your AI API key first: Settings → AI & keys.', 'error'); return; }
     const info = await pictureInfo();
     const n = edit ? edit.count : S.count;
     const style = edit ? '' : PG.projectStyle(ctx.pid);
@@ -682,83 +565,6 @@ export async function openChat(ctx, opts = {}) {
     if (S.pictureUrls.has(m)) { URL.revokeObjectURL(S.pictureUrls.get(m)); S.pictureUrls.delete(m); }
     draw();
   }
-  /** Keep a picture in the project's images folder (once) and record what the AI was asked in pictures.json. */
-  async function keep(m) {
-    const P = m.picture;
-    if (P.kept) return P.kept;
-    P.kept = (await saveToImages(m)).path;
-    return P.kept;
-  }
-  async function saveToImages(m) {
-    if (!ctx.pid) throw new Error('Open a document in a project first.');
-    const P = m.picture;
-    if (!P.blob) throw new Error('That picture is not on this phone yet (it comes from the cloud when you are online).');
-    const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[P.mime] || 'png';
-    const stem = P.editOf ? PG.nextEditName(ctx.pid, P.editOf) : P.description.split(/\s+/).slice(0, 6).join(' ');
-    const saved = await savePicture(ctx.pid, ctx.rel, P.blob, `${stem}.${ext}`);
-    try {
-      await PG.setPictureInfo(ctx.pid, saved.path, { description: P.description.slice(0, 2000), prompt: P.prompt || P.description,
-        model: P.model || '', ai: true, edit_of: P.editOf || '', from: P.from || [] });
-    } catch (e) { /* the picture is kept anyway */ }
-    requestSync();
-    return saved;
-  }
-  async function pictureMarkdown(m) {
-    if (!ctx.pid) throw new Error('Open a document in a project first.');
-    if (!m.picture.kept && !m.picture.blob) throw new Error('That picture is not on this phone yet (it comes from the cloud when you are online).');
-    // a picture already kept (for Change part) is not saved again; otherwise each insert keeps its own copy
-    const saved = m.picture.kept ? { path: m.picture.kept, src: linkTo(m.picture.kept) } : await saveToImages(m);
-    m.picture.inDoc = saved.path;
-    const alt = m.picture.description.slice(0, 120).replace(/[[\]\\]/g, '');
-    return { md: `![${alt}](${saved.src})`, saved };
-  }
-  async function insertPicture(m, atEnd) {
-    if (!ed || !ctx.rel) { toast('Open a document first.', 'error'); return; }
-    if (ctx.locked && ctx.locked()) { toast('This document is locked.'); return; }
-    try {
-      const { md, saved } = await pictureMarkdown(m);
-      putInDocument(ed, md, atEnd);
-      ctx.changed();
-      toast(`${atEnd ? 'Added at the end' : 'Inserted at the cursor'} (saved as ${saved.path}).`);
-    } catch (e) { toast(e.message, 'error'); }
-  }
-  /** /insert image, /append image: every picture of the last set that was not rejected (one picture: that one). */
-  async function lastPicture(atEnd) {
-    const last = [...chat.messages].reverse().find((x) => x.picture && (x.picture.blob || x.picture.kept));
-    if (!last) { setStatus('There is no picture in this chat yet. Make one with /image and a description.', true); return; }
-    const set = chat.messages.filter((x) => x.picture && x.picture.batch === last.picture.batch);
-    if (set.length === 1 || !last.picture.batch) { insertPicture(last, atEnd); return; }
-    if (!ed || !ctx.rel) { toast('Open a document first.', 'error'); return; }
-    if (ctx.locked && ctx.locked()) { toast('This document is locked.'); return; }
-    try {
-      const mds = [];
-      for (const m of set) mds.push((await pictureMarkdown(m)).md);
-      putInDocument(ed, mds.join('\n\n'), atEnd);
-      ctx.changed();
-      toast(`${set.length} pictures ${atEnd ? 'added at the end' : 'inserted at the cursor'}.`);
-    } catch (e) { toast(e.message, 'error'); }
-  }
-  /** Change part… on a picture in the chat: it is kept in the project's pictures first (as on the desktop). */
-  async function changePartOf(m) {
-    try { await keep(m); draw(); } catch (e) { toast(e.message, 'error'); return; }
-    await changePart(m.picture.kept);
-  }
-  /** Paint over part of a picture in the project (images/x.png) and say what should change. */
-  async function changePart(path) {
-    if (S.streaming) { toast('Wait until the picture being made is finished, or press Stop.'); return; }
-    const e = fs.get(`${ctx.pid}/${path}`);
-    if (!e || !e.blob) { toast(`${path} is not on this phone.`, 'error'); return; }
-    if (/svg/.test(PG.pictureMime(path, e))) { toast('A drawing (SVG) cannot be changed by a picture model.', 'error'); return; }
-    const info = await pictureInfo();
-    const mime = PG.pictureMime(path, e);
-    const res = await openMaskEditor({ blob: e.blob.type === mime ? e.blob : new Blob([e.blob], { type: mime }), name: path.replace(/^images\//, ''), count: S.count,
-      estimate: (k) => `${info?.name || pictureModel()}: ${PG.estimateText(info, k)}`,
-      onCount: (k) => { S.count = k; kvSet('picture_count', k); } });
-    if (!res) { input.focus(); return; }
-    chat.messages.push({ role: 'user', content: `Change part of ${path.replace(/^images\//, '')}: ${res.instruction}`, time: new Date().toISOString(), pictureAsk: true });
-    draw();
-    await makePicture(res.instruction, { ...res, path });
-  }
 
   // ---------- the chat into the document ----------
   const BLOCK_START = /^\s*(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|!\[)/;
@@ -825,37 +631,11 @@ export async function openChat(ctx, opts = {}) {
   /** Save when something changed: a reopened chat that was only read is left as it was (its time and Drive copy too). */
   function saveIfChanged() { return chat.messages.length && (!chat.reopened || S.touched) ? save() : Promise.resolve(); }
   async function save() {
-    const msgs = chat.messages.filter((m) => !m.waiting);
-    if (!msgs.length) return;
-    const out = [];
-    for (const m of msgs) {
-      const item = { role: m.role, content: m.content, time: m.time };
-      if (m.model) item.model = m.model;
-      if (m.cost != null) item.cost = m.cost;
-      if (m.provider) item.provider = m.provider;
-      if (m.refs && m.refs.length) item.refs = m.refs;
-      if (m.vars) item.vars = m.vars;
-      if (m.found) item.found = m.found;   // a desktop chat's project search passages: kept as they were
-      if (m.picture) {
-        if (!m.picture.file) {
-          const ext = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }[m.picture.mime] || 'png';
-          m.picture.file = `${stampId()}-${hex(6)}.${ext}`;
-          await fs.write(`.kalamo/chats/pictures/${m.picture.file}`, { blob: m.picture.blob, mime: m.picture.mime });
-        }
-        item.picture = { file: m.picture.file, mime: m.picture.mime, description: String(m.picture.description || '').slice(0, 8000) };
-      }
-      out.push(item);
-    }
-    const first = out.find((m) => m.role === 'user');
-    // a reopened chat keeps its title (it may have been renamed on the desktop)
-    if (!chat.reopened || !chat.title) chat.title = (first ? first.content : 'Chat').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Chat';
-    if (!chat.created) chat.created = nowIso();
-    chat.updated = nowIso();
-    chat.model = S.model;
     try {
-      await fs.write(`.kalamo/chats/${chat.id}.md`, chatToMarkdown({ ...chat, messages: out }));
-      S.saved = true;
-      requestSync();
+      if (await saveChatToDisk(chat, S.model)) {
+        S.saved = true;
+        requestSync();
+      }
     } catch (e) { toast(`The chat could not be saved: ${e.message}`, 'error'); }
   }
 
@@ -876,46 +656,3 @@ export async function openChat(ctx, opts = {}) {
 }
 
 export function closeChat() { if (openNow) openNow.close(); }
-
-// ---------- the project's picture style (kalamo/picturegen.py STYLES; .kalamo/pictures.json, shared with the desktop) ----------
-const STYLES = [
-  ['watercolour', 'Watercolour', 'Soft watercolour painting on textured paper, gentle washes, muted colours, visible brush edges.'],
-  ['pencil', 'Pencil sketch', 'Graphite pencil sketch on cream paper, fine hatching and shading, no colour.'],
-  ['ink', 'Ink and wash', 'Pen-and-ink drawing with grey ink washes, confident lines, a little loose and sketchy.'],
-  ['oil', 'Oil painting', 'Classic oil painting, rich colours, visible brushstrokes, soft natural light.'],
-  ['photo', 'Photo', 'Realistic photograph, natural light, shallow depth of field, true-to-life colours.'],
-  ['digital', 'Digital painting', 'Detailed digital painting, cinematic lighting, rich atmosphere, book-illustration quality.'],
-  ['comic', 'Comic / graphic novel', 'Graphic-novel illustration, bold ink outlines, flat colours with simple shading.'],
-  ['children', "Children's book", "Warm children's picture-book illustration, rounded shapes, bright friendly colours, simple backgrounds."],
-  ['diagram', 'Flat diagram', 'Clean flat vector diagram, simple shapes, clear labels, white background, a few calm colours.'],
-  ['map', 'Old map', 'Hand-drawn old map on aged parchment, ink lines, small labels, compass rose, muted earth colours.'],
-];
-export function pictureStyleSheet(pid) {
-  const path = `${pid}/.kalamo/pictures.json`;
-  let cur = {};
-  try { cur = JSON.parse(fs.read(path) || '{}'); } catch (e) { cur = {}; }
-  const text = h('textarea', { class: 'field-input', rows: '3', style: { minHeight: '90px' }, 'aria-label': 'Style description', placeholder: 'No style: the picture model decides.' });
-  text.value = String(cur.text || '');
-  let preset = STYLES.some(([k]) => k === cur.preset) || cur.preset === 'own' ? cur.preset : '';
-  const chips = h('div', { class: 'chips' });
-  const paint = () => chips.replaceChildren(
-    h('button', { type: 'button', class: `chip${!preset ? ' on' : ''}`, onclick: () => { preset = ''; text.value = ''; paint(); } }, 'None'),
-    ...STYLES.map(([k, name, t]) => h('button', { type: 'button', class: `chip${preset === k ? ' on' : ''}`, onclick: () => { preset = k; text.value = t; paint(); } }, name)));
-  text.addEventListener('input', () => { preset = text.value.trim() ? 'own' : ''; paint(); });
-  paint();
-  const s = sheet({
-    title: 'Picture style',
-    body: h('div', {}, h('p', { class: 'muted small' }, 'Every picture made in this project (/image) uses this style. The desktop uses the same setting.'), chips,
-      h('label', { class: 'field-label' }, 'Style description'), text),
-    actions: [button('Cancel', () => s.close('done'), 'ghost'), button('Save', async () => {
-      const t = text.value.replace(/\s+/g, ' ').trim().slice(0, 1000);
-      try {
-        // the same file keeps the gallery's picture descriptions ("pictures"): only the style changes
-        await PG.updateInfo(pid, (d) => { d.preset = t ? preset || 'own' : ''; d.text = t; });
-        requestSync();
-        toast(t ? 'Picture style saved.' : 'No picture style: the picture model decides.');
-        s.close('done');
-      } catch (e) { toast(e.message, 'error'); }
-    }, 'primary')],
-  });
-}

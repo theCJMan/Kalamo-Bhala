@@ -6,7 +6,9 @@
 
 const DB_NAME = 'kalamo-mobile';
 const DB_VER = 1;
-let db = null;
+let db = null;              // primary DB ('kalamo-mobile': always holds global 'kv', plus 'entries' for default library)
+let entriesDb = null;       // active library's entries DB (db for 'default', or 'kalamo-mobile-lib-<id>')
+let activeLibId = 'default';
 const mem = new Map();      // path -> entry
 const kvMem = new Map();    // key -> value (settings, sync state, queued operations)
 const listeners = new Set();
@@ -14,15 +16,63 @@ const listeners = new Set();
 function req(r) {
   return new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
 }
-function tx(stores, mode = 'readonly') { return db.transaction(stores, mode, mode === 'readwrite' ? { durability: 'strict' } : undefined); }
+function tx(stores, mode = 'readonly', targetDb = db) { return targetDb.transaction(stores, mode, mode === 'readwrite' ? { durability: 'strict' } : undefined); }
 /** Run one write and resolve only when it is committed to disk (a phone may close the app at any moment). */
 function commit(store, fn) {
+  const targetDb = store === 'entries' ? (entriesDb || db) : db;
   return new Promise((resolve, reject) => {
-    const t = tx([store], 'readwrite');
+    const t = tx([store], 'readwrite', targetDb);
     fn(t.objectStore(store));
     t.oncomplete = () => resolve();
     t.onerror = () => reject(t.error);
     t.onabort = () => reject(t.error || new Error('The phone refused to save (storage full?).'));
+  });
+}
+
+function libDbName(libId) {
+  return (!libId || libId === 'default') ? DB_NAME : `${DB_NAME}-lib-${libId}`;
+}
+
+async function openEntriesDb(libId) {
+  const targetId = libId || 'default';
+  if (entriesDb && entriesDb !== db) {
+    try { entriesDb.close(); } catch (e) { /* ignore */ }
+  }
+  activeLibId = targetId;
+  if (targetId === 'default') {
+    entriesDb = db;
+  } else {
+    entriesDb = await new Promise((resolve, reject) => {
+      const r = indexedDB.open(libDbName(targetId), DB_VER);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains('entries')) d.createObjectStore('entries', { keyPath: 'path' });
+      };
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  mem.clear();
+  const t = tx(['entries'], 'readonly', entriesDb);
+  const all = await req(t.objectStore('entries').getAll());
+  for (const e of all) mem.set(e.path, e);
+}
+
+export async function switchEntriesDb(libId) {
+  if (!db) await open();
+  await openEntriesDb(libId);
+  changed('', 'library');
+}
+
+export async function deleteLibraryDb(libId) {
+  if (!libId || libId === 'default' || libId === activeLibId) return;
+  await new Promise((resolve) => {
+    try {
+      const r = indexedDB.deleteDatabase(libDbName(libId));
+      r.onsuccess = () => resolve();
+      r.onerror = () => resolve();
+      r.onblocked = () => resolve();
+    } catch (e) { resolve(); }
   });
 }
 
@@ -38,12 +88,11 @@ export async function open() {
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
   });
-  const t = tx(['entries', 'kv']);
-  const all = await req(t.objectStore('entries').getAll());
-  for (const e of all) mem.set(e.path, e);
+  const t = tx(['kv'], 'readonly', db);
   const keys = await req(t.objectStore('kv').getAllKeys());
   const vals = await req(t.objectStore('kv').getAll());
   keys.forEach((k, i) => kvMem.set(k, vals[i]));
+  await openEntriesDb(kvMem.get('active_library_id') || 'default');
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* not offered */ }
 }
 

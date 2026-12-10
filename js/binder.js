@@ -23,6 +23,24 @@ export function createBinder(opts) {
   const titleBtn = h('button', { type: 'button', class: 'title', 'aria-label': 'All projects' },
     h('span', { class: 'small' }, '‹ All projects'), titleB, titleS);
   const shade = h('div', { class: 'drawer-shade' });
+  const addPop = h('div', { class: 'binder-add-pop', role: 'menu', hidden: true },
+    h('button', { type: 'button', class: 'binder-add-opt', role: 'menuitem', onclick: () => { closeAddPop(); newItem('file', ''); } }, icon('doc'), h('span', {}, 'Document')),
+    h('button', { type: 'button', class: 'binder-add-opt', role: 'menuitem', onclick: () => { closeAddPop(); newItem('folder', ''); } }, icon('folder'), h('span', {}, 'Folder')));
+  const addBtn = h('button', { type: 'button', class: 'icon-btn binder-add-btn', 'aria-label': 'New document or folder', title: 'New', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: (e) => { e.stopPropagation(); toggleAddPop(); } }, icon('plus'));
+  const addWrap = h('div', { class: 'binder-add-wrap' }, addPop, addBtn);
+  function closeAddPop() {
+    if (addPop.hidden) return;
+    addPop.hidden = true;
+    addBtn.setAttribute('aria-expanded', 'false');
+    addBtn.classList.remove('open');
+  }
+  function toggleAddPop() {
+    const open = addPop.hidden;
+    addPop.hidden = !open;
+    addBtn.setAttribute('aria-expanded', String(open));
+    addBtn.classList.toggle('open', open);
+  }
   const el = h('aside', { class: 'drawer', 'aria-label': 'Binder', 'aria-hidden': 'true' },
     h('div', { class: 'drawer-head' },
       titleBtn,
@@ -30,12 +48,12 @@ export function createBinder(opts) {
     tree,
     h('p', { class: 'drawer-hint' }, "Press and hold an item (or the project's name) for more."),
     h('div', { class: 'drawer-foot' },
-      button([icon('plus'), 'Document'], () => newItem('file', '')),
-      button([icon('folder'), 'Folder'], () => newItem('folder', '')),
+      addWrap,
       // import photos or documents at the top of the project (a folder's own Import… is in its press-and-hold menu)
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Import into this project', title: 'Import', onclick: () => { api.close(); startImport(pid, ''); } }, icon('down')),
-      opts.pictures ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'All pictures', title: 'All pictures', onclick: () => { api.close(); opts.pictures(); } }, icon('image')) : null,
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Trash', onclick: () => showTrash() }, icon('trash'))));
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Import into this project', title: 'Import', onclick: () => { closeAddPop(); api.close(); startImport(pid, ''); } }, icon('down')),
+      opts.pictures ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'All pictures', title: 'All pictures', onclick: () => { closeAddPop(); api.close(); opts.pictures(); } }, icon('image')) : null,
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Trash', onclick: () => { closeAddPop(); showTrash(); } }, icon('trash'))));
+  el.addEventListener('click', (e) => { if (!addWrap.contains(e.target)) closeAddPop(); });
   shade.addEventListener('click', () => api.close());
   longPress(titleBtn, () => projectMenu(), () => { api.close(); go('#/'); });
 
@@ -222,6 +240,7 @@ export function createBinder(opts) {
       }, 250);
     },
     close() {
+      closeAddPop();
       if (!isOpen) return;
       isOpen = false;
       el.classList.remove('open'); shade.classList.remove('open'); el.setAttribute('aria-hidden', 'true');

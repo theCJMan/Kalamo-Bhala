@@ -1,0 +1,78 @@
+/* Kalamo Bhala colour schemes — shared by Desktop and Mobile (loaded before app.css).
+   Desktop defaults to Walnut; Mobile overrides :root / sand / walnut in mobile/app.css for its phone-tuned browns.
+   "Follow the system" picks Dark or Light from the OS setting (see state.js / settings.js).
+   --paper and --desk style Page view sheets and surround; Print / Save as PDF stays white. */
+
+:root, :root[data-theme="walnut"] {
+  --bg: #261c14; --panel: #2f231a; --page: #221b15; --raised: #3a2c21; --line: #4e3d2e; --line-strong: #56442f;
+  --text: #e8d9c3; --muted: #b9a287; --faint: #7f6d58; --accent: #c9a25c; --accent-ink: #24190f; --accent-soft: #d4ab6922;
+  --danger: #e59a82; --ok: #b9c98a; --focus: #f0cf8c; --drop: #c9a25c55;
+  --shade: #0a07058c; --shadow: 0 10px 40px #00000066, 0 2px 8px #00000040; --sel: #d4ab6938; --amber: #f0a030;
+  --paper: #33271d; --desk: #160f0a;
+  color-scheme: dark;
+}
+
+:root[data-theme="sand"] {
+  --bg: #efe4d2; --panel: #e5d6bf; --page: #fbf7f0; --raised: #f6eddc; --line: #c9b394; --line-strong: #cdbb9f;
+  --text: #3a2a1c; --muted: #6f5a45; --faint: #a8957d; --accent: #7f5226; --accent-ink: #fbf1de; --accent-soft: #8a5a2b1a;
+  --danger: #a3402a; --ok: #4f6a24; --focus: #7f5226; --drop: #7f522633;
+  --shade: #2c211759; --shadow: 0 10px 40px #4a33191f, 0 2px 8px #4a33190f; --sel: #8a5a2b2e; --amber: #d97706;
+  --paper: #f8f0e0; --desk: #d6c4a8;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #17191c; --panel: #1f2226; --page: #1f2226; --raised: #2a2e33; --line: #3b4047; --line-strong: #555c65;
+  --text: #e3e5e8; --muted: #a3a9b1; --faint: #737a83; --accent: #7fb0e8; --accent-ink: #0f1722; --accent-soft: #7fb0e822;
+  --danger: #f0938a; --ok: #9fd18b; --focus: #a9cdf5; --drop: #7fb0e855;
+  --shade: #0000008c; --shadow: 0 10px 40px #00000066, 0 2px 8px #00000040; --sel: #7fb0e838; --amber: #f0a030;
+  --paper: #24272c; --desk: #0c0d0f;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f5f6f8; --panel: #e9ecf0; --page: #ffffff; --raised: #ffffff; --line: #c5ccd5; --line-strong: #a9b3bf;
+  --text: #1d2228; --muted: #535c67; --faint: #8a939e; --accent: #2b61a8; --accent-ink: #ffffff; --accent-soft: #2b61a81a;
+  --danger: #b3261e; --ok: #2e6b1f; --focus: #2b61a8; --drop: #2b61a833;
+  --shade: #1d222859; --shadow: 0 10px 40px #1d22281f, 0 2px 8px #1d22280f; --sel: #2b61a82e; --amber: #d97706;
+  --paper: #f8f7f3; --desk: #d3d9e0;
+  color-scheme: light;
+}
+
+:root[data-theme="contrast"] {   /* high contrast for low vision: black, white and yellow, strong borders */
+  --bg: #000000; --panel: #000000; --page: #000000; --raised: #121212; --line: #ffffff; --line-strong: #ffffff;
+  --text: #ffffff; --muted: #f0f0f0; --faint: #d0d0d0; --accent: #ffe600; --accent-ink: #000000; --accent-soft: #ffe60026;
+  --danger: #ff8a80; --ok: #7dff7d; --focus: #00e5ff; --drop: #ffe60066;
+  --shade: #000000b3; --shadow: 0 0 0 2px #ffffff; --sel: #ffe60055; --amber: #ffe600;
+  --paper: #000000; --desk: #4a4a4a;
+  color-scheme: dark;
+}
+:root[data-theme="contrast"] :focus-visible { outline-width: 4px; outline-color: var(--focus); }
+:root[data-theme="contrast"] a { text-decoration: underline; }
+
+:root[data-theme="forest"] {
+  --bg: #16211a; --panel: #1c2a21; --page: #1c2a21; --raised: #24352a; --line: #34503d; --line-strong: #4a6b54;
+  --text: #dfeadd; --muted: #a5bba6; --faint: #73897a; --accent: #8cc084; --accent-ink: #10200f; --accent-soft: #8cc08422;
+  --danger: #eb9a86; --ok: #b5d98a; --focus: #c4e6a8; --drop: #8cc08455;
+  --shade: #0000008c; --shadow: 0 10px 40px #00000066, 0 2px 8px #00000040; --sel: #8cc08438; --amber: #f0a030;
+  --paper: #1f2e24; --desk: #0b130e;
+  color-scheme: dark;
+}
+
+:root[data-theme="lavender"] {
+  --bg: #f1edf7; --panel: #e6dff0; --page: #faf7fd; --raised: #faf7fd; --line: #c8bbdb; --line-strong: #ad9dc6;
+  --text: #2c2338; --muted: #62567a; --faint: #948aa8; --accent: #6a4c9c; --accent-ink: #ffffff; --accent-soft: #6a4c9c1a;
+  --danger: #a3302a; --ok: #3f6b28; --focus: #6a4c9c; --drop: #6a4c9c33;
+  --shade: #2c233859; --shadow: 0 10px 40px #2c23381f, 0 2px 8px #2c23380f; --sel: #6a4c9c2e; --amber: #d97706;
+  --paper: #faf7fc; --desk: #d6cbe5;
+  color-scheme: light;
+}
+
+:root[data-theme="sky"] {
+  --bg: #eaf3fb; --panel: #dbe9f6; --page: #f7fbff; --raised: #f7fbff; --line: #b3cde6; --line-strong: #8fb2d4;
+  --text: #15283b; --muted: #4a6178; --faint: #7f93a8; --accent: #1f6fb5; --accent-ink: #ffffff; --accent-soft: #1f6fb51a;
+  --danger: #b3261e; --ok: #2e6b1f; --focus: #1f6fb5; --drop: #1f6fb533;
+  --shade: #15283b59; --shadow: 0 10px 40px #15283b1f, 0 2px 8px #15283b0f; --sel: #1f6fb52e; --amber: #d97706;
+  --paper: #f5f9fd; --desk: #c6d9ec;
+  color-scheme: light;
+}

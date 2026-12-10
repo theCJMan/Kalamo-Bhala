@@ -3,13 +3,10 @@
 // in this tab) becomes a new API key. The key is stored on this phone only.
 import { CONFIG } from './config.js';
 import { setKey } from './settings.js';
-
-const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+import { makePkcePair } from './pkce_oauth.js';
 
 export async function startSignIn(returnTo) {
-  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
-  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
-  const state = b64url(crypto.getRandomValues(new Uint8Array(18)));
+  const { verifier, challenge, state } = await makePkcePair();
   sessionStorage.setItem('kalamo.oauth', JSON.stringify({ verifier, state, returnTo: returnTo || '', at: Date.now() }));
   // OpenRouter adds "?code=…" to the callback, so the callback itself carries no query
   const q = new URLSearchParams({ callback_url: CONFIG.APP_URL, code_challenge: challenge, code_challenge_method: 'S256', state });

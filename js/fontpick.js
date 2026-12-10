@@ -4,36 +4,11 @@
 // .kalamo/fonts.json (set on the desktop) is shown on the phone too.
 import { h, sheet, button } from './util.js';
 import * as fs from './vfs.js';
+import { SIZES, MOBILE_CANDIDATES, probeFontList } from './fonts_core.js';
 
-// the desktop's sizes (kalamo/static/js/fonts.js SIZES)
-export const SIZES = ['8', '9', '10', '10.5', '11', '12', '13', '14', '15', '16', '18', '20', '22', '24', '26', '28', '32', '36', '40', '48', '60', '72'];
-// fonts phones usually have, then the desktop's common ones (a font is listed only when this phone can show it)
-const CANDIDATES = [
-  'Roboto', 'Noto Sans', 'Noto Serif', 'Droid Sans', 'Droid Serif', 'Droid Sans Mono', 'Cutive Mono', 'Coming Soon', 'Dancing Script', 'Carrois Gothic',
-  'Georgia', 'Times New Roman', 'Arial', 'Helvetica', 'Verdana', 'Courier New', 'Palatino Linotype', 'Palatino', 'Book Antiqua', 'Garamond',
-  'Baskerville', 'Times', 'Avenir', 'Avenir Next', 'Helvetica Neue', 'Optima', 'Charter', 'Iowan Old Style', 'Menlo', 'Gill Sans',
-  'Trebuchet MS', 'Tahoma', 'Calibri', 'Cambria', 'Segoe UI', 'Comic Sans MS', 'Impact', 'Lora', 'Merriweather', 'Literata', 'Open Sans',
-  'EB Garamond', 'Libre Baskerville', 'Source Serif Pro', 'Atkinson Hyperlegible', 'OpenDyslexic',
-];
-let ctx = null;
-function installed(name) {
-  try {
-    ctx = ctx || document.createElement('canvas').getContext('2d');
-    if (!ctx) return true;
-    const sample = 'mmmmmmmmmmlli WQ@#12 ÅÉ';
-    for (const base of ['monospace', 'serif', 'sans-serif']) {
-      ctx.font = `72px ${base}`;
-      const w0 = ctx.measureText(sample).width;
-      ctx.font = `72px '${name}', ${base}`;
-      if (ctx.measureText(sample).width !== w0) return true;
-    }
-    return false;
-  } catch (e) { return true; }
-}
-let known = null;
+export { SIZES };
 export function fontList(extra = []) {
-  if (!known) known = CANDIDATES.filter(installed);
-  return [...new Set([...known, ...extra.filter(Boolean)])].sort((a, b) => a.localeCompare(b));
+  return probeFontList(MOBILE_CANDIDATES, extra);
 }
 
 /** The document's font record from .kalamo/fonts.json: { font, size, typing_font, typing_size } ('' = none). */

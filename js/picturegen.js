@@ -230,14 +230,8 @@ export function matches(p, query) {
   return String(query || '').toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 }
 
-/** The shape (aspect ratio) in Kalamo's list nearest to a picture's own (picturemask.js nearestShape). */
-const RATIOS = { '1:1': 1, '2:3': 2 / 3, '3:4': 3 / 4, '3:2': 3 / 2, '4:3': 4 / 3, '16:9': 16 / 9, '9:16': 9 / 16 };
-export function nearestShape(w, h) {
-  const r = w / h;
-  let best = '1:1';
-  for (const [k, v] of Object.entries(RATIOS)) if (Math.abs(Math.log(v / r)) < Math.abs(Math.log(RATIOS[best] / r))) best = k;
-  return best;
-}
+/** The shape (aspect ratio) in Kalamo's list nearest to a picture's own (mask_core.js nearestShape). */
+export { nearestShape } from './mask_core.js';
 
 // ---------- rename and delete a picture (lion, handoff row 11; the desktop's picturelib.rename / delete) ----------
 /** Point every link to picture `old` ("images/a.png") at `neu` in every document (only the file name changes). The
