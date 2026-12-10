@@ -46,7 +46,7 @@ function defaultLibName() {
 function rawList() {
   const saved = fs.kvGet('mobile_libraries', null);
   const list = Array.isArray(saved) ? saved.map((x) => ({ ...x })) : [];
-  if (!list.some((x) => x.id === 'default')) {
+  if (!list.length) {
     list.unshift({ id: 'default', name: defaultLibName(), kv: snapshotCurrentKv() });
   }
   return list;
@@ -186,9 +186,12 @@ export async function renameLibrary(id, newName) {
 
 export async function removeLibrary(id) {
   if (id === activeLibraryId()) throw new Error('Switch to another library before removing this one.');
-  if (id === 'default') throw new Error('The default library cannot be removed.');
-  const list = rawList().filter((x) => x.id !== id);
+  const cur = rawList();
+  if (cur.length <= 1) throw new Error('You must keep at least one library.');
+  const list = cur.filter((x) => x.id !== id);
   await fs.kvSet('mobile_libraries', list);
+  const bg = fs.kvGet('bg_sync_libs', []);
+  if (Array.isArray(bg) && bg.includes(id)) await fs.kvSet('bg_sync_libs', bg.filter((x) => x !== id));
   await fs.deleteLibraryDb(id);
 }
 
@@ -289,7 +292,7 @@ export function openLibrariesSheet({ onSwitched } = {}) {
         },
       }, icon('edit'));
 
-      const rmBtn = (!lib.active && lib.id !== 'default') ? h('button', {
+      const rmBtn = (!lib.active && libs.length > 1) ? h('button', {
         type: 'button',
         class: 'icon-btn',
         'aria-label': `Remove ${lib.name}`,

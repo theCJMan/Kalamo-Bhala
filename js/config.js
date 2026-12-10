@@ -1,7 +1,7 @@
 // Addresses and the version. tools/build_mobile.py writes the version; the tests serve their own copy of this file
 // (pointing at stand-ins for OpenRouter, Google Drive, OneDrive and Dropbox), so the app itself never has test switches.
 export const CONFIG = {
-  VERSION: '1.13.23',
+  VERSION: '1.13.24',
   OPENROUTER: 'https://openrouter.ai/api/v1',
   OPENROUTER_AUTH: 'https://openrouter.ai/auth',
   DRIVE: 'https://www.googleapis.com/drive/v3',

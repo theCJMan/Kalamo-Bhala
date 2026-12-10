@@ -65,7 +65,15 @@ export async function switchEntriesDb(libId) {
 }
 
 export async function deleteLibraryDb(libId) {
-  if (!libId || libId === 'default' || libId === activeLibId) return;
+  if (!libId || libId === activeLibId) return;
+  if (libId === 'default') {
+    // Clear ONLY the entries store in kalamo-mobile so shared kv settings & other libraries stay untouched
+    if (db) {
+      const t = tx(['entries'], 'readwrite', db);
+      await req(t.objectStore('entries').clear());
+    }
+    return;
+  }
   await new Promise((resolve) => {
     try {
       const r = indexedDB.deleteDatabase(libDbName(libId));

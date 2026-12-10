@@ -60,7 +60,7 @@ export function findCloudFolderConflict(providerKey, folderId, excludeLibId = nu
   const curId = kvGet('active_library_id', 'default') || 'default';
   const list = kvGet('mobile_libraries', null);
   const libs = Array.isArray(list) ? list : [];
-  if (!libs.some((x) => x.id === 'default')) {
+  if (!libs.length) {
     libs.unshift({ id: 'default', name: 'Default Library', kv: {} });
   }
   for (const lib of libs) {
