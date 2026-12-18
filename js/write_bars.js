@@ -7,6 +7,7 @@ import { openChat } from './chat.js';
 import { toolOn } from './settings.js';
 import * as INS from './insert.js';
 import { isDrawing } from './draw.js';
+import { createMobileMathBar } from './math_bar.js';
 
 // Kalamo's own commands in the "/" list (DECISIONS 55.6, 55.7, 55.10)
 export const ACTIONS = [
@@ -142,9 +143,16 @@ export function createWriteBars({
     tbtn('+ Row', 'Add a row below', 'rowAfter'), tbtn('+ Col', 'Add a column to the right', 'colAfter'),
     tbtn('− Row', 'Delete this row', 'delRow'), tbtn('− Col', 'Delete this column', 'delCol'), tbtn('Delete table', 'Delete the table', 'delTable'));
   document.body.append(tablebar);
+  const mathbar = createMobileMathBar({ ed, blocked, saveSoon, runInsert });
+  const onInlineMath = () => updateTablebar();
+  ed.view.dom.addEventListener('kalamo-math-inline-change', onInlineMath);
+
   function updateTablebar() {
     const a = ed.active();
-    const show = !!S.rel && !S.locked && !binder.isOpen() && !document.body.classList.contains('chat-on') && !ed.hasSelection() && a.inTable;
+    const canShow = !!S.rel && !S.locked && !binder.isOpen() && !document.body.classList.contains('chat-on');
+    const showMath = canShow && !!a.math;
+    mathbar.update({ visible: showMath });
+    const show = canShow && !showMath && !ed.hasSelection() && a.inTable;
     tablebar.classList.toggle('hidden', !show);
     if (!show) return;
     const on = !!(a.table && a.table.borders);
@@ -275,7 +283,8 @@ export function createWriteBars({
       removeEventListener('offline', paintNet);
       removeEventListener('scroll', onScroll);
       window.visualViewport?.removeEventListener('resize', onVvResize);
-      selbar.remove(); picbar.remove(); slash.remove(); tablebar.remove();
+      ed.view.dom.removeEventListener('kalamo-math-inline-change', onInlineMath);
+      selbar.remove(); picbar.remove(); slash.remove(); tablebar.remove(); mathbar.destroy();
     },
   };
 }

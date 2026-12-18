@@ -216,8 +216,9 @@ async function syncOnce(opts) {
     emit();
     while (todo.length) {
       if (stale()) return;
+      const firstHit = firstUp.find((n) => todo.some((p) => p.name === n));
       const prioIdx = priorityProject ? todo.findIndex((p) => p.name === priorityProject) : -1;
-      const next = prioIdx >= 0 ? priorityProject : firstUp.find((n) => todo.some((p) => p.name === n));
+      const next = firstHit || (prioIdx >= 0 ? priorityProject : null);
       const p = todo.splice(next ? todo.findIndex((x) => x.name === next) : 0, 1)[0];
       ids.set(p.name, p.id);
       if (wanted(p.name)) {
