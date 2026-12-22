@@ -209,10 +209,19 @@ export function mountWrite(root, pid) {
     refresh: () => { if (binder.isOpen()) binder.refresh(); } });
 
   // ---------- chat, pictures, alignment & inserts ----------
+  function textForReadAloud() {
+    const sel = ed.getSelectedMarkdown?.() || '';
+    if (sel) return { text: sel, title: 'Selected text' };
+    const ba = ed.getBeforeAfter?.();
+    const title = docTitle(S.rel.split('/').pop());
+    if (ba && ba.before.trim() && ba.after.trim()) return { text: ba.after, title: `${title} (from cursor)` };
+    return { text: ed.getMarkdown(), title };
+  }
+
   function runAction(key) {
     if (key === 'chat') return openChat(ctx());
     if (key === 'find') return findbar.open();
-    if (key === 'read') return readAloud(ed.getMarkdown(), { title: docTitle(S.rel.split('/').pop()) });
+    if (key === 'read') { const r = textForReadAloud(); return readAloud(r.text, { title: r.title }); }
     if (key === 'font') { if (!blocked()) pickFont(ed, { hasSelection: false, onDone: () => saveSoon() }); return; }
     if (key === 'align') { if (!blocked()) alignSheet(); return; }
     if (JOBS[key]) return startJob(key, ctx());
@@ -401,7 +410,7 @@ export function mountWrite(root, pid) {
       { label: 'New document', icon: 'plus', run: () => newDoc() },
       ...(S.rel ? [{ label: 'Chat', icon: 'chat', run: () => openChat(ctx()) }] : []),
       ...(S.rel ? [{ label: 'Find in this document', icon: 'list', run: () => findbar.open() }] : []),
-      ...(S.rel ? [{ label: 'Read aloud', icon: 'chat', run: () => readAloud(ed.getMarkdown(), { title: docTitle(S.rel.split('/').pop()) }) }] : []),
+      ...(S.rel ? [{ label: 'Read aloud', icon: 'chat', run: () => { const r = textForReadAloud(); readAloud(r.text, { title: r.title }); } }] : []),
       ...(S.rel && !S.locked ? [{ label: 'Font and size', icon: 'edit', run: () => pickFont(ed, { hasSelection: ed.hasSelection(), onDone: () => saveSoon() }) }] : []),
       ...(S.rel && !S.locked ? [{ label: 'Alignment', icon: 'align-left', run: () => alignSheet() }] : []),
       ...(S.rel ? [{ label: 'Pages', icon: 'doc', run: () => pagesSheet(pages) }] : []),

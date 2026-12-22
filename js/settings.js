@@ -45,9 +45,16 @@ export function applyLook() {
 }
 // Writing and language, start, chat (otter-20)
 export const SPELL_LANGS = [['', 'As the phone is set'], ['en-GB', 'English (UK)'], ['en-US', 'English (US)'], ['en-ZA', 'English (South Africa)'],
-  ['en-AU', 'English (Australia)'], ['af', 'Afrikaans'], ['nl', 'Dutch'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish']];
+  ['en-AU', 'English (Australia)'], ['af', 'Afrikaans'], ['zu', 'isiZulu'], ['xh', 'isiXhosa'], ['st', 'Sesotho'], ['tn', 'Setswana'], ['nso', 'Sepedi'],
+  ['nl', 'Dutch'], ['de', 'German'], ['fr', 'French'], ['es', 'Spanish'], ['pt', 'Portuguese']];
 export const spellcheckOn = () => kvGet('spellcheck', 'on') !== 'off';
 export const spellLang = () => kvGet('spell_lang', '');
+export const readAloudMode = () => { const m = kvGet('read_aloud', 'browser'); return m === 'ai' || m === 'offline' ? m : 'browser'; };
+export const speakModel = () => kvGet('speak_model', '');
+export const aiVoice = () => kvGet('ai_voice', 'alloy');
+export const readRate = () => kvGet('read_rate', '1');
+export const offlineVoice = () => kvGet('offline_voice', '');
+export const aiReadLangs = () => String(kvGet('ai_read_langs', '') || '').split(',').map((s) => s.trim()).filter(Boolean).slice(0, 5);
 // the tools in the / list's Insert group, by kind (lion test round F4): all on unless switched off in Settings
 export const TOOLS = [['math', 'Maths', 'Formulas and symbols, geometry and tariff tables, dictating maths, the maths guide'],
   ['sci', 'Science', 'Chemistry and physics, the periodic table, molecules, circuits, forces, the science guide'],
@@ -60,7 +67,7 @@ export const chatContext = () => { const n = Number(kvGet('chat_context', 6)); r
 /** Reset library settings: look, spelling, tools and AI choices; Global settings (start_view, multi_library), writing, storage, sign-ins and keys stay. */
 export async function resetSettings() {
   const { kvDel } = await import('./vfs.js');
-  for (const k of ['scheme', 'theme', 'text_size', 'spellcheck', 'spell_lang', 'chat_context', 'chat_model', 'import_model', 'picture_model', 'picture_count', 'tools_math', 'tools_sci', 'tools_graph', 'tools_draw']) await kvDel(k);
+  for (const k of ['scheme', 'theme', 'text_size', 'spellcheck', 'spell_lang', 'read_aloud', 'speak_model', 'ai_voice', 'ai_read_langs', 'read_rate', 'offline_voice', 'chat_context', 'chat_model', 'import_model', 'picture_model', 'picture_count', 'tools_math', 'tools_sci', 'tools_graph', 'tools_draw']) await kvDel(k);
 }
 export { kvGet, kvSet };
 

@@ -7,7 +7,11 @@ import * as sync from './sync.js';
 import { provider, providerFor, cloudFolder, takeAfterSignIn } from './storage.js';
 import { CONFIG } from './config.js';
 import { kvSet, kvGet, storageMode, getKey, setKey, clearKey, keyHow, getProviderKey, setProviderKey, clearProviderKey, configuredProviders, textSize, applyLook, googleClientId, importModel, pictureModel, IMPORT_MODEL, PICTURE_MODEL,
-  SCHEMES, TEXT_SIZES, SPELL_LANGS, scheme, startView, multiLibraryOn, spellcheckOn, spellLang, chatModel, chatContext, resetSettings, TOOLS, toolOn } from './settings.js';
+  SCHEMES, TEXT_SIZES, SPELL_LANGS, scheme, startView, multiLibraryOn, spellcheckOn, spellLang, readAloudMode, speakModel, aiVoice, aiReadLangs, readRate, chatModel, chatContext, resetSettings, TOOLS, toolOn } from './settings.js';
+import { AI_VOICES, SPEAK_PRESETS } from './tts_ai.js';
+import { sampleTextForLang, SORTED_LANGUAGES } from './lang_detect.js';
+import { loadVoiceCatalog, listInstalledPacks, isPackInstalled, totalInstalledBytes, downloadVoicePack, deleteVoicePack, importLocalVoicePack } from './voice_packs.js';
+import { readAloud } from './readaloud.js';
 import { startSignIn } from './oauth.js';
 import { chooseCloudFolder, useCloudFolder, OTHER_CLOUDS } from './setup.js';
 import { checkForUpdate } from './update.js';
@@ -263,7 +267,43 @@ function mountGroup(root, id) {
       heading('Fonts'),
       list(infoRow('Fonts and sizes', 'Text keeps the fonts and sizes chosen on the desktop. Select text, then ⋯ → Font and size… to choose them on the phone.')),
       heading('Dictation and reading aloud'),
-      list(infoRow('Your keyboard\'s microphone', 'Tap the microphone on the phone\'s keyboard to dictate. ⋯ → Read aloud reads the document in the phone\'s own voice. AI dictation is on the desktop.')),
+      (() => {
+        const mode = readAloudMode();
+        return list(
+          infoRow('Your keyboard\'s microphone', 'Tap the microphone on the phone\'s keyboard to dictate.'),
+          choiceRow('Read aloud with', [
+            ['browser', 'Phone\'s own voice (free, auto-detects language)'],
+            ['offline', 'Offline neural voice pack (free, downloaded in Kalamo)'],
+            ['ai', 'AI voice (OpenRouter, OpenAI, or Google Gemini — natural Afrikaans & isiZulu)'],
+          ], mode, async (v) => { await kvSet('read_aloud', v); again(); },
+            'Kalamo automatically detects the language of the text being read and falls back to your language setting.'),
+          mode === 'ai' ? choiceRow('AI voice model', [
+            ['', 'Auto-pick from my saved keys (recommended)'],
+            ...SPEAK_PRESETS,
+          ], speakModel(), (v) => kvSet('speak_model', v),
+            'Supports OpenRouter, OpenAI direct, and Google Gemini direct. Anthropic and xAI do not offer Text-to-Speech.') : null,
+          mode === 'ai' ? choiceRow('AI voice', AI_VOICES.map((v) => [v, v[0].toUpperCase() + v.slice(1)]), aiVoice(), (v) => kvSet('ai_voice', v)) : null,
+          mode === 'ai' ? item('AI read-aloud languages (up to 5)', (() => {
+            const picked = aiReadLangs();
+            if (!picked.length) return 'English (always included) · tap to pick up to 5';
+            const names = picked.map((c) => SORTED_LANGUAGES.find((l) => l.code === c)?.name || c);
+            return `${names.join(', ')}${picked.includes('en') ? '' : ' + English'}`;
+          })(), () => openAiLangsSheet(again)) : null,
+          mode === 'offline' ? item('Offline voice packs', `${listInstalledPacks().length} installed · download or manage`, () => openMobileVoicePacksSheet(again)) : null,
+          mode !== 'ai' ? choiceRow('Reading speed', [['0.7', 'Slow'], ['0.8', 'A little slower'], ['0.9', 'Slightly slower'], ['1', 'Normal'], ['1.1', 'Slightly faster'], ['1.25', 'Faster'], ['1.5', 'Fast']], readRate(), (v) => kvSet('read_rate', v)) : null,
+          (() => {
+            const installed = listInstalledPacks();
+            let tryLang = spellLang() || navigator.language || 'en-ZA';
+            let tryLabel = LANG_NAME[spellLang()] || 'English';
+            if (mode === 'offline' && installed.length) {
+              const curShort = String(tryLang).split(/[-_]/)[0].toLowerCase();
+              const match = installed.find((p) => p.lang_short === curShort) || installed[0];
+              tryLang = match.lang;
+              tryLabel = match.name;
+            }
+            return item('Try reading aloud', `Plays a sample (${tryLabel})`, () => readAloud(sampleTextForLang(tryLang), { title: 'Sample', skipLangPicker: true }));
+          })());
+      })(),
       heading('Tools in the / list'),
       list(...TOOLS.map(([k, label, sub]) => switchRow(label, sub, toolOn(k), async (v) => {
         await kvSet('tools_' + k, v ? 'on' : 'off');
@@ -644,4 +684,178 @@ function addModelSheet(onPick) {
 function modelSetting(root, key, title, dflt, note, filter, again = () => mountSettings(root, 'ai')) {
   pickModel({ title, current: kvGet(key, '') || dflt, collections: false, filter, note, dflt: { id: dflt, label: 'the default' },
     onPick: async (id) => { await kvSet(key, id === dflt ? '' : id); toast(`${title}: ${id}`); again(); } });
+}
+
+function fmtVoiceMb(bytes) {
+  const mb = (Number(bytes) || 0) / (1024 * 1024);
+  return mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.round((Number(bytes) || 0) / 1024)} KB`;
+}
+
+/** Phase 3: Mobile sheet for curated commercial-safe Offline Voice Packs + local .onnx import. */
+function openMobileVoicePacksSheet(onChanged) {
+  const summary = h('p', { class: 'note' }, 'Loading offline voice catalog…');
+  const box = h('div', { class: 'list' });
+  const modInput = h('input', { type: 'file', accept: '.onnx', style: { display: 'none' } });
+  const cfgInput = h('input', { type: 'file', accept: '.json', style: { display: 'none' } });
+  const langSel = h('select', { class: 'field-input', style: { marginBottom: '8px' } },
+    ...[['af-ZA', 'Afrikaans (af-ZA)'], ['zu-ZA', 'isiZulu (zu-ZA)'], ['xh-ZA', 'isiXhosa (xh-ZA)'],
+      ['st-ZA', 'Sesotho (st-ZA)'], ['tn-ZA', 'Setswana (tn-ZA)'], ['nso-ZA', 'Sepedi (nso-ZA)'],
+      ['en-ZA', 'English (en-ZA)'], ['en-GB', 'English (en-GB)'], ['nl-NL', 'Dutch (nl-NL)']]
+      .map(([v, t]) => h('option', { value: v }, t)));
+  let pickedModel = null;
+  const importNote = h('p', { class: 'note' });
+
+  async function render(refresh = false) {
+    let catalog;
+    try { catalog = await loadVoiceCatalog({ refresh }); }
+    catch (e) { summary.textContent = 'Could not load catalog: ' + e.message; return; }
+    const installed = listInstalledPacks();
+    const localOnly = installed.filter((p) => p.localImport);
+    summary.textContent = installed.length
+      ? `${installed.length} installed (${fmtVoiceMb(totalInstalledBytes())} cached). All catalog voices are commercial-safe.`
+      : 'Download a vetted commercial-safe voice pack once to read aloud 100% free & offline, or import your own .onnx voice.';
+
+    box.replaceChildren();
+    const sortedVoices = [...catalog.voices].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }));
+    for (const v of sortedVoices) {
+      const has = isPackInstalled(v.id);
+      const sub = h('span', {}, `${v.lang} · ${v.source} (${v.license})${v.note ? ' — ' + v.note : ''}`);
+      let right;
+      if (v.status === 'ready') {
+        if (has) {
+          right = h('div', { style: { display: 'flex', gap: '6px', flexShrink: '0' } },
+            h('button', { type: 'button', class: 'btn small', onclick: (e) => {
+              e.stopPropagation();
+              readAloud(sampleTextForLang(v.lang), { title: v.name, mode: 'offline', skipLangPicker: true });
+            } }, 'Test'),
+            h('button', { type: 'button', class: 'btn small', onclick: async (e) => {
+              e.stopPropagation();
+              await deleteVoicePack(v.id);
+              toast(`Removed ${v.name}.`);
+              render(false);
+              onChanged?.();
+            } }, 'Delete'));
+        } else {
+          const btn = h('button', { type: 'button', class: 'btn small', onclick: async (e) => {
+            e.stopPropagation();
+            btn.disabled = true;
+            btn.textContent = '…';
+            try {
+              await downloadVoicePack(v, (p) => {
+                if (p.phase === 'model' && p.total) btn.textContent = `${Math.min(100, Math.round((p.done / p.total) * 100))}%`;
+                else if (p.phase === 'verify') btn.textContent = 'SHA…';
+              });
+              toast(`Installed ${v.name}.`);
+              render(false);
+              onChanged?.();
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = `~${v.size_mb} MB`;
+              toast('Download failed: ' + err.message, 'error', 7000);
+            }
+          } }, `~${v.size_mb} MB`);
+          right = btn;
+        }
+      } else {
+        right = h('span', { class: 'muted small' }, 'Soon');
+      }
+      box.append(h('div', { class: 'item' }, h('div', { class: 't' }, h('b', {}, v.name), sub), right));
+    }
+
+    for (const lp of localOnly) {
+      box.append(h('div', { class: 'item' },
+        h('div', { class: 't' }, h('b', {}, lp.name), h('span', {}, `${lp.lang} · Local .onnx · ${fmtVoiceMb(lp.bytes)}`)),
+        h('button', { type: 'button', class: 'btn small', onclick: async () => {
+          await deleteVoicePack(lp.id);
+          toast(`Removed ${lp.name}.`);
+          render(false);
+          onChanged?.();
+        } }, 'Delete')));
+    }
+  }
+
+  modInput.addEventListener('change', () => {
+    pickedModel = modInput.files?.[0] || null;
+    if (!pickedModel) return;
+    importNote.textContent = `Selected ${pickedModel.name}. Now choose the matching .onnx.json config file…`;
+    cfgInput.click();
+  });
+  cfgInput.addEventListener('change', async () => {
+    const cfgFile = cfgInput.files?.[0] || null;
+    if (!pickedModel || !cfgFile) return;
+    try {
+      const meta = await importLocalVoicePack({ modelFile: pickedModel, configFile: cfgFile, lang: langSel.value });
+      toast(`Imported ${meta.name}.`);
+      importNote.textContent = `Imported ${meta.name} (${meta.lang}).`;
+      pickedModel = null; modInput.value = ''; cfgInput.value = '';
+      render(false);
+      onChanged?.();
+    } catch (e) {
+      importNote.textContent = 'Import failed: ' + e.message;
+      toast('Import failed: ' + e.message, 'error', 7000);
+    }
+  });
+
+  const importDetails = h('details', { style: { marginTop: '14px', padding: '10px', border: '1px dashed var(--line)', borderRadius: '10px' } },
+    h('summary', { style: { cursor: 'pointer', fontWeight: '600', fontSize: '0.9em' } }, 'Advanced: Import a custom .onnx voice file'),
+    h('p', { class: 'note', style: { margin: '8px 0' } }, 'Only needed if you already have a custom .onnx voice file on your phone. Pick which language the file speaks, then choose the .onnx and .onnx.json files.'),
+    h('label', { class: 'note', style: { display: 'block', marginBottom: '4px' } }, 'Language of the file to import:'),
+    langSel,
+    button('Choose .onnx & .onnx.json files…', () => modInput.click(), 'primary wide'),
+    modInput, cfgInput, importNote);
+
+  const body = h('div', {},
+    summary,
+    h('div', { style: { margin: '8px 0' } }, button('Check catalog for new voices', async () => {
+      summary.textContent = 'Checking Kalamo catalog…';
+      await render(true);
+      toast('Voice catalog checked.');
+    }, 'ghost wide')),
+    box,
+    importDetails);
+
+  sheet({ title: 'Offline voice packs', tall: true, body });
+  render(false);
+}
+
+/** Multi-select searchable sheet for up to 5 AI Read Aloud languages (47+ languages A-Z; English always included). */
+function openAiLangsSheet(onChanged) {
+  const picked = new Set(aiReadLangs());
+  const counter = h('p', { class: 'note' });
+  const search = h('input', { type: 'search', class: 'field-input', placeholder: 'Search languages (e.g. Afrikaans, Zulu, French)…', style: { marginBottom: '10px' } });
+  const listEl = h('div', { class: 'list' });
+
+  function paint() {
+    const q = search.value.trim().toLowerCase();
+    const pickedNames = Array.from(picked).map((c) => SORTED_LANGUAGES.find((l) => l.code === c)?.name || c).sort();
+    counter.textContent = `${picked.size} of 5 selected${pickedNames.length ? ` (${pickedNames.join(', ')})` : ''}. English is always included in the Read Aloud popup.`;
+    const shown = q ? SORTED_LANGUAGES.filter((l) => l.name.toLowerCase().includes(q) || l.code.toLowerCase().includes(q) || l.bcp47.toLowerCase().includes(q)) : SORTED_LANGUAGES;
+    listEl.replaceChildren(...(shown.length ? shown.map((l) => {
+      const on = picked.has(l.code);
+      return h('button', {
+        type: 'button',
+        class: `item set-switch`,
+        role: 'switch',
+        'aria-checked': String(on),
+        onclick: async () => {
+          if (picked.has(l.code)) {
+            picked.delete(l.code);
+          } else {
+            if (picked.size >= 5) {
+              toast('You can pick up to 5 languages (English is always included automatically).');
+              return;
+            }
+            picked.add(l.code);
+          }
+          await kvSet('ai_read_langs', Array.from(picked).join(','));
+          paint();
+          onChanged?.();
+        },
+      }, h('div', { class: 't' }, h('b', {}, l.name), h('span', {}, l.bcp47)), h('span', { class: 'switch', 'aria-hidden': 'true' }, h('i', {})));
+    }) : [h('p', { class: 'note' }, 'No matching languages.')]));
+  }
+
+  search.addEventListener('input', paint);
+  paint();
+  sheet({ title: 'AI read-aloud languages', tall: true, body: h('div', {}, counter, search, listEl) });
 }

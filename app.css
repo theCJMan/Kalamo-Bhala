@@ -625,12 +625,13 @@ button { cursor: pointer; }
 .pm-diagram.ProseMirror-selectednode { outline: 2px solid var(--focus); }
 
 /* Math in the editor (KaTeX): inline $x$ and display $$ */
-.pm-math-inline { display: inline-block; padding: 0 .15em; cursor: pointer; border-radius: 3px; vertical-align: baseline; }
+.pm-math-inline { display: inline-block; max-width: 100%; padding: 0 .15em; cursor: pointer; border-radius: 3px; vertical-align: baseline; }
 .pm-math-inline:hover { background: var(--accent-soft); outline: 1px dotted var(--focus); }
-.pm-math-pill { display: inline-flex; align-items: center; gap: .25rem; background: var(--raised); border: 1px solid var(--focus); border-radius: 4px; padding: .1rem .3rem; vertical-align: middle; box-shadow: 0 2px 6px rgba(0,0,0,0.12); }
-.pm-math-input { border: 1px solid var(--line); border-radius: 3px; background: var(--raised); color: var(--text); font-family: monospace; font-size: .85em; padding: .2rem .4rem; min-width: 9rem; outline: none; }
+.pm-math-pill { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; max-width: 100%; width: 100%; box-sizing: border-box; background: var(--raised); border: 1.5px solid var(--focus); border-radius: 6px; padding: .3rem .4rem; margin: .15rem 0; vertical-align: middle; box-shadow: 0 2px 6px rgba(0,0,0,0.12); }
+.pm-math-input { border: 1px solid var(--line); border-radius: 4px; background: var(--bg); color: var(--text); font-family: monospace; font-size: .85em; padding: .25rem .45rem; flex: 1 1 150px; min-width: 0; max-width: 100%; box-sizing: border-box; outline: none; }
 .pm-math-input:focus { border-color: var(--focus); }
-.pm-math-pill-btn { border: none; background: transparent; cursor: pointer; font-size: .85rem; padding: .1rem .3rem; border-radius: 3px; color: var(--muted); line-height: 1; }
+.pm-math-pill-preview { max-width: 100%; overflow-x: auto; padding: .1rem .25rem; }
+.pm-math-pill-btn { display: inline-flex; align-items: center; justify-content: center; border: none; background: transparent; cursor: pointer; font-size: .85rem; padding: .25rem .35rem; border-radius: 4px; color: var(--muted); line-height: 1; min-width: 28px; min-height: 28px; }
 .pm-math-pill-btn:hover { background: var(--accent-soft); color: var(--text); }
 .pm-math-pill-btn.save { color: var(--accent); font-weight: bold; }
 .pm-math-pill-btn.del:hover { background: #fce8e6; color: #c5221f; }
@@ -638,13 +639,13 @@ button { cursor: pointer; }
 .pm-math-error { color: #c5221f; font-size: .85em; background: #fce8e6; padding: .1rem .3rem; border-radius: 3px; }
 
 /* Math blocks ($$ or ```math) */
-.pm-math-block { margin: .8em 0; border: 1px solid var(--line); border-radius: 6px; position: relative; }
+.pm-math-block { margin: .8em 0; border: 1px solid var(--line); border-radius: 6px; position: relative; max-width: 100%; overflow: hidden; box-sizing: border-box; }
 .pm-math-bar { display: none; align-items: center; gap: .5rem; padding: .25rem .5rem; background: var(--raised);
   border-bottom: 1px solid var(--line); font-size: .85rem; user-select: none; }
 .pm-math-label { font-weight: 600; }
 .pm-math-tip { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pm-math-bar .btn { padding: .1rem .6rem; font-size: .85rem; }
-.pm-math-done { display: none; }
+.pm-math-done, .pm-math-cancel, .pm-math-to-inline { display: none; }
 .pm-math-src { display: none; margin: 0; padding: .5rem .7rem; border-radius: 0; border-bottom: 1px solid var(--line); }
 .pm-math-pic { background: #fff; color: #222; padding: .8rem 1rem; border-radius: 6px; overflow-x: auto; text-align: center; min-height: 2.2rem; }
 .ProseMirror[contenteditable="true"] .pm-math-pic { cursor: pointer; }
@@ -654,7 +655,7 @@ button { cursor: pointer; }
 .ProseMirror[contenteditable="true"] .pm-math-block:hover:not(.editing) > .pm-math-bar { position: absolute; top: 0; right: 0; left: 0; z-index: 1; opacity: .95; }
 .pm-math-block.editing { border-color: var(--focus); }
 .pm-math-block.editing .pm-math-edit { display: none; }
-.pm-math-block.editing .pm-math-done { display: inline-block; }
+.pm-math-block.editing .pm-math-done, .pm-math-block.editing .pm-math-cancel, .pm-math-block.editing .pm-math-to-inline { display: inline-flex; }
 .pm-math-block.editing > .pm-math-src, .pm-math-block.broken > .pm-math-src { display: block; }
 .pm-math-block.editing > .pm-math-pic { border-radius: 0 0 6px 6px; }
 
@@ -947,3 +948,8 @@ body.draw-on .selbar, body.draw-on .picbar, body.draw-on .tablebar, body.draw-on
   max-width: 100%;
   overflow-x: auto;
 }
+
+/* Animated loading spinner for Offline/AI Read Aloud */
+.ra-spin { width: 15px; height: 15px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; flex: 0 0 auto; display: inline-block; animation: raSpin .75s linear infinite; }
+.ra-spin[hidden] { display: none; }
+@keyframes raSpin { to { transform: rotate(360deg); } }

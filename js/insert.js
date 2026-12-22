@@ -120,7 +120,8 @@ export function pickMath(ed, tools = {}) {
     const v = box.value.trim();
     if (!v) { box.focus(); return; }
     s.close('done');
-    if (block) ed.insertMath(v); else ed.insertMathInline(v);
+    if (block) ed.insertMath(v);
+    else ed.insertMathInline(v);
   };
   const tool = (label, fn, cls) => (fn ? h('button', { type: 'button', class: `btn small ${cls}`, onclick: () => { s.close('done'); fn(); } }, label) : null);
   const s = sheet({
@@ -186,7 +187,8 @@ export function pickScience(ed, opts = {}) {
     const v = box.value.trim();
     if (!v) { box.focus(); return; }
     s.close('done');
-    if (block) ed.insertMath(v); else ed.insertMathInline(v);
+    if (block) ed.insertMathTemplate(v, { mode: 'block', domain: 'science' });
+    else ed.insertMathInline(v);
   };
   const tool = (label, fn, cls) => (fn ? h('button', { type: 'button', class: `btn small ${cls}`, onclick: () => { s.close('done'); fn(); } }, label) : null);
   const s = sheet({

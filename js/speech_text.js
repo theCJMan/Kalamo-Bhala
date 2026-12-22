@@ -3,13 +3,71 @@
 import { DIAGRAM_BLOCK, MOLECULE_BLOCK } from './words.js';
 import { latexToSpoken, graphToSpoken } from './mathvoice.js';
 
-/** Markdown -> plain text to read: no #, *, links show their words, pictures their description, tables their cells. */
-export function plainText(md) {
+const AF_MATH_MAP = [
+  [/\bplus or minus\b/gi, 'plus of minus'],
+  [/\bminus or plus\b/gi, 'minus of plus'],
+  [/\bgreater than or equal to\b/gi, 'groter of gelyk aan'],
+  [/\bless than or equal to\b/gi, 'kleiner of gelyk aan'],
+  [/\bnot equal to\b/gi, 'nie gelyk aan'],
+  [/\bapproximately equal to\b/gi, 'ongeveer gelyk aan'],
+  [/\bgreater than\b/gi, 'groter as'],
+  [/\bless than\b/gi, 'kleiner as'],
+  [/\bequals\b/gi, 'is gelyk aan'],
+  [/\bdivided by\b/gi, 'gedeel deur'],
+  [/\bover\b/gi, 'gedeel deur'],
+  [/\btimes\b/gi, 'maal'],
+  [/\bmultiplied by\b/gi, 'maal'],
+  [/\bsquare root of\b/gi, 'vierkantswortel van'],
+  [/\bcube root of\b/gi, 'derdemagswortel van'],
+  [/\bsquared\b/gi, 'kwadraat'],
+  [/\bcubed\b/gi, 'tot die mag drie'],
+  [/\bto the power of\b/gi, 'tot die mag'],
+  [/\bfraction\b/gi, 'breuk'],
+  [/\bopen bracket\b/gi, 'hakie oop'],
+  [/\bclose bracket\b/gi, 'hakie toe'],
+  [/\bpercent\b/gi, 'persent'],
+  [/\bdegrees\b/gi, 'grade'],
+  [/\bdegree\b/gi, 'graad'],
+  [/\binfinity\b/gi, 'oneindig'],
+  [/\btherefore\b/gi, 'dus'],
+  [/\bbecause\b/gi, 'omdat'],
+  [/\bin equilibrium with\b/gi, 'in ewewig met'],
+  [/\byields\b/gi, 'lewer'],
+  [/\bgoes to\b/gi, 'gaan na'],
+  [/\bsine\b/gi, 'sinus'],
+  [/\bcosine\b/gi, 'kosinus'],
+  [/\btangent\b/gi, 'tangens'],
+  [/\bsolid\b/gi, 'vastestof'],
+  [/\bliquid\b/gi, 'vloeistof'],
+  [/\baqueous\b/gi, 'waterig'],
+];
+
+function spokenMath(raw, lang) {
+  let s = latexToSpoken(raw);
+  const code = String(lang || '').toLowerCase().split(/[-_]/)[0];
+  if (code === 'af') {
+    for (const [re, rep] of AF_MATH_MAP) s = s.replace(re, rep);
+  }
+  return s;
+}
+
+/** Markdown -> plain text to read: no #, *, HTML comments, links show their words, math/science localized for Afrikaans. */
+export function plainText(md, lang = '') {
+  const isAf = String(lang || '').toLowerCase().split(/[-_]/)[0] === 'af';
+  const eqWord = isAf ? 'Vergelyking' : 'Equation';
+  const circWord = isAf ? 'Stroombaandiagram.' : 'Circuit diagram.';
+  const forceWord = isAf ? 'Kragtediagram.' : 'Force diagram.';
+  const diagWord = isAf ? 'Diagram.' : 'Diagram.';
+  const molWord = isAf ? 'Molekule' : 'Molecule';
+
   return String(md || '')
-    // Display math blocks ($$ or ```math)
-    .replace(/^ {0,3}(?:\${2,}([\s\S]*?)^\s*\${2,}|(`{3,}|~{3,})[ \t]*(?:math|katex|latex)\b[^\n]*\n([\s\S]*?)^ {0,3}\2[`~]*[ \t]*)/gim, (m, d1, f, d2) => {
+    // Strip leading YAML front-matter (--- ... ---) and HTML comments (<!-- ... -->)
+    .replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    // Display math / science blocks ($$ or ```math / ```science)
+    .replace(/^ {0,3}(?:\${2,}([\s\S]*?)^\s*\${2,}|(`{3,}|~{3,})[ \t]*(?:math|science|katex|latex)\b[^\n]*\n([\s\S]*?)^ {0,3}\2[`~]*[ \t]*)/gim, (m, d1, f, d2) => {
       const raw = (d1 || d2 || '').trim();
-      return '\nEquation: ' + latexToSpoken(raw) + '.\n';
+      return `\n${eqWord}: ${spokenMath(raw, lang)}.\n`;
     })
     // Function graphs (```graph)
     .replace(/^ {0,3}(`{3,}|~{3,})[ \t]*(?:graph|plot)\b[^\n]*\n([\s\S]*?)^ {0,3}\1[`~]*[ \t]*/gim, (m, f, g) => {
@@ -17,16 +75,18 @@ export function plainText(md) {
     })
     // circuits and force diagrams (Science step 7) are drawings too: only their kind is read out
     .replace(/^ {0,3}(`{3,}|~{3,})[ \t]*(circuit|forces)\b[^\n]*\n([\s\S]*?)^ {0,3}\1[`~]*[ \t]*/gim, (m, f, kind) =>
-      (kind.toLowerCase() === 'circuit' ? '\nCircuit diagram.\n' : '\nForce diagram.\n'))
+      (kind.toLowerCase() === 'circuit' ? `\n${circWord}\n` : `\n${forceWord}\n`))
     // a diagram (B26, a ```mermaid block) is a drawing: it is not read out, only "Diagram." in its place
-    .replace(DIAGRAM_BLOCK, '\nDiagram.\n')
+    .replace(DIAGRAM_BLOCK, `\n${diagWord}\n`)
     // a molecule (```molecule) is a drawing too: only its name is read out
-    .replace(MOLECULE_BLOCK, (m) => { const n = /^[ \t]*name[ \t]*:[ \t]*(.+)$/im.exec(m); return n ? `\nMolecule: ${n[1].trim()}.\n` : '\nMolecule.\n'; })
+    .replace(MOLECULE_BLOCK, (m) => { const n = /^[ \t]*name[ \t]*:[ \t]*(.+)$/im.exec(m); return n ? `\n${molWord}: ${n[1].trim()}.\n` : `\n${molWord}.\n`; })
     // Inline math: $...$ (leaves plain currency like $100 intact)
     .replace(/(?<!\\)\$([^\s$](?:[^$]*?[^\s$])?)\$/g, (m, eq) => {
       if (/^\d+(?:[.,]\d+)?$/.test(eq)) return eq + ' dollars';
-      return ' ' + latexToSpoken(eq) + ' ';
+      return ' ' + spokenMath(eq, lang) + ' ';
     })
+    // Strip long fill-in-the-blank lines (______)
+    .replace(/_{3,}/g, ' ')
     // HTML Kalamo writes where Markdown cannot (B23: a table with merged cells, <br> in a cell, a resized picture):
     // a picture reads its description, a line break or the end of a cell is a pause, other tags are not read
     .replace(/(?<!\\)<img\b[^>]*?\balt\s*=\s*"([^"]*)"[^>]*>/gi, '$1')
