@@ -1,6 +1,6 @@
-// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 1.13.37.
+// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 1.13.41.
 // The writing itself is never here (it is in IndexedDB); this only caches the app's own files.
-const CACHE = 'kalamo-mobile-1.13.37';
+const CACHE = 'kalamo-mobile-1.13.41';
 const FILES = [
  "./",
  "ai-data.json",
@@ -20,6 +20,7 @@ const FILES = [
  "js/cloud.js",
  "js/config.js",
  "js/dictate.js",
+ "js/dictate_prose.js",
  "js/draw.js",
  "js/drive.js",
  "js/dropbox.js",
@@ -72,6 +73,7 @@ const FILES = [
  "js/setup.js",
  "js/share.js",
  "js/speech_text.js",
+ "js/spoken_punct.js",
  "js/stats.js",
  "js/storage.js",
  "js/sync.js",
@@ -385,7 +387,7 @@ function repair() {
 self.addEventListener('message', (e) => {
   if (!e.data) return;
   if (e.data.type === 'SKIP_WAITING') self.skipWaiting();
-  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '1.13.37', id: e.data.id, ...r })));
+  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '1.13.41', id: e.data.id, ...r })));
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);

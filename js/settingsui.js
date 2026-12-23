@@ -1,13 +1,13 @@
 // Settings (otter-20, docs/MOBILE_SETTINGS.md): a top page of groups with a search box; Start & storage, Appearance,
 // Writing and language, AI & keys, About & help, each on its own page; prompts and model collections.
 // Prompts and collections are the library's own (.kalamo/ai): edited here, they change on the desktop too.
-import { h, icon, toast, ask, sheet, button, confirmSheet, go, setLeave, varHints } from './util.js';
+import { h, icon, toast, ask, sheet, button, confirmSheet, go, setLeave, varHints, getSettingsBack } from './util.js';
 import * as ai from './ai.js';
 import * as sync from './sync.js';
 import { provider, providerFor, cloudFolder, takeAfterSignIn } from './storage.js';
 import { CONFIG } from './config.js';
 import { kvSet, kvGet, storageMode, getKey, setKey, clearKey, keyHow, getProviderKey, setProviderKey, clearProviderKey, configuredProviders, textSize, applyLook, googleClientId, importModel, pictureModel, IMPORT_MODEL, PICTURE_MODEL,
-  SCHEMES, TEXT_SIZES, SPELL_LANGS, scheme, startView, multiLibraryOn, spellcheckOn, spellLang, readAloudMode, speakModel, aiVoice, aiReadLangs, readRate, chatModel, chatContext, resetSettings, TOOLS, toolOn } from './settings.js';
+  SCHEMES, TEXT_SIZES, SPELL_LANGS, scheme, startView, multiLibraryOn, spellcheckOn, spellLang, dictationMode, spokenPunctOn, speechLang, readAloudMode, speakModel, aiVoice, aiReadLangs, readRate, chatModel, chatContext, resetSettings, TOOLS, toolOn } from './settings.js';
 import { AI_VOICES, SPEAK_PRESETS } from './tts_ai.js';
 import { sampleTextForLang, SORTED_LANGUAGES } from './lang_detect.js';
 import { loadVoiceCatalog, listInstalledPacks, isPackInstalled, totalInstalledBytes, downloadVoicePack, deleteVoicePack, importLocalVoicePack } from './voice_packs.js';
@@ -201,7 +201,7 @@ export function mountSettings(root, group) {
       h('div', { class: 't' }, h('b', {}, w), h('span', {}, groupOf(g).name)), icon('chevron')))
       : [h('div', { class: 'empty' }, h('b', {}, 'No setting found'), 'Try another word, for example key, colour or sync.')]));
   });
-  page(root, 'Settings', '#/', q, rows, found,
+  page(root, 'Settings', getSettingsBack(), q, rows, found,
     h('p', { class: 'note', style: { marginTop: '18px' } }, 'Kalamo Bhala mobile. Your writing is plain Markdown files, the same as on the desktop. The OpenRouter key and the Google, Microsoft or Dropbox sign-in stay on this phone.'));
   // back from Microsoft's or Dropbox's sign-in that was started from Storage: carry on with the folder chooser
   const after = takeAfterSignIn();
@@ -269,8 +269,16 @@ function mountGroup(root, id) {
       heading('Dictation and reading aloud'),
       (() => {
         const mode = readAloudMode();
+        const dMode = dictationMode();
         return list(
-          infoRow('Your keyboard\'s microphone', 'Tap the microphone on the phone\'s keyboard to dictate.'),
+          choiceRow('Dictate with (🎙 button)', [
+            ['browser', 'Phone\'s built-in speech recognition (free, live)'],
+            ['ai', 'AI dictation (record, then AI writes it out — great for Afrikaans & isiZulu)'],
+          ], dMode, async (v) => { await kvSet('dictation_mode', v); again(); },
+            'Tap the 🎙 icon in the document header to dictate directly into your document. You can also use your keyboard\'s microphone anytime.'),
+          switchRow('Spoken punctuation & symbols', 'Convert spoken words like "comma", "full stop", "new line", "colon", "degrees Celsius" into marks (10 languages; say "literal comma" for the word).', spokenPunctOn(), (v) => kvSet('spoken_punct', v ? 'on' : 'off')),
+          choiceRow('Dictation language', [['', 'Same as spelling language'], ...SPELL_LANGS.slice(1)], speechLang(), (v) => kvSet('speech_lang', v),
+            'Used by Kalamo\'s 🎙 dictation button and spoken punctuation rules.'),
           choiceRow('Read aloud with', [
             ['browser', 'Phone\'s own voice (free, auto-detects language)'],
             ['offline', 'Offline neural voice pack (free, downloaded in Kalamo)'],

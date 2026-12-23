@@ -23,6 +23,7 @@ import { openShare } from './share.js';
 import { spellcheckOn, spellLang } from './settings.js';
 import * as INS from './insert.js';
 import { openDictation } from './dictate.js';
+import { startProseDictation, stopProseDictation, isDictating, insertDictatedIntoEditor } from './dictate_prose.js';
 import { readAloud, stopReading } from './readaloud.js';
 import { createFindBar } from './findbar.js';
 import { pickFont, applyDocFont } from './fontpick.js';
@@ -118,12 +119,38 @@ export function mountWrite(root, pid) {
   function scheduleSave() { saveSoon(); }
   async function flush() { saveSoon.flush(); if (S.saving) await S.saving; await save(); }
 
+  // ---------- Prose Dictation (🎙 in header + ⋮ menu) ----------
+  let dictSession = null;
+  const micBtn = h('button', {
+    type: 'button',
+    class: 'icon-btn write-mic-btn',
+    'aria-label': 'Dictate into document',
+    'aria-pressed': 'false',
+    title: 'Dictate into document (with spoken punctuation)',
+    onclick: () => toggleDictation(),
+  }, icon('mic'));
+  async function toggleDictation() {
+    if (!S.rel) return;
+    if (S.locked) { lockedNote(); return; }
+    if (dictSession) { dictSession.send(); return; }
+    dictSession = await startProseDictation({
+      onFinal: (t) => { insertDictatedIntoEditor(ed, t); saveSoon(); },
+      onState: (st) => {
+        const on = st !== 'idle';
+        micBtn.classList.toggle('on', on);
+        micBtn.setAttribute('aria-pressed', String(on));
+        if (!on) dictSession = null;
+      },
+    });
+  }
+  const syncMicBtn = () => micBtn.classList.toggle('hidden', !S.rel || S.locked);
+
   // ---------- Document Lock ----------
   const lock = createLockController({
     pid, S, ed, pm, screen, flush,
-    onLock: () => { if (bars) { bars.hideSelbar(); bars.hideSlash(); } },
+    onLock: () => { if (isDictating()) stopProseDictation(); syncMicBtn(); if (bars) { bars.hideSelbar(); bars.hideSlash(); } },
   });
-  headerBar.append(lock.lockBtn, moreBtn);
+  headerBar.append(micBtn, lock.lockBtn, moreBtn);
 
   function openDoc(rel) {
     if (S.rel) { saveSoon.flush(); const was = S.rel; Promise.resolve(S.saving).then(() => (rel !== was ? saveVersion(pid, was, 'switch') : null)).catch(() => {}); }
@@ -139,6 +166,8 @@ export function mountWrite(root, pid) {
     findbar.refresh();
     lock.applyLock(!!rel && L.isLocked(pid, rel));
     lock.lockBtn.classList.toggle('hidden', !rel);
+    if (isDictating()) stopProseDictation();
+    syncMicBtn();
     title.textContent = rel ? docTitle(rel.split('/').pop()) : L.tree(pid).title;
     host.classList.toggle('hidden', !rel);
     noDoc.classList.toggle('hidden', !!rel || L.docsInOrder(pid).length > 0);
@@ -410,6 +439,7 @@ export function mountWrite(root, pid) {
       { label: 'New document', icon: 'plus', run: () => newDoc() },
       ...(S.rel ? [{ label: 'Chat', icon: 'chat', run: () => openChat(ctx()) }] : []),
       ...(S.rel ? [{ label: 'Find in this document', icon: 'list', run: () => findbar.open() }] : []),
+      ...(S.rel && !S.locked ? [{ label: isDictating() ? 'Stop dictation' : 'Dictate', icon: 'mic', run: () => toggleDictation() }] : []),
       ...(S.rel ? [{ label: 'Read aloud', icon: 'chat', run: () => { const r = textForReadAloud(); readAloud(r.text, { title: r.title }); } }] : []),
       ...(S.rel && !S.locked ? [{ label: 'Font and size', icon: 'edit', run: () => pickFont(ed, { hasSelection: ed.hasSelection(), onDone: () => saveSoon() }) }] : []),
       ...(S.rel && !S.locked ? [{ label: 'Alignment', icon: 'align-left', run: () => alignSheet() }] : []),
@@ -443,6 +473,7 @@ export function mountWrite(root, pid) {
       offChange();
       offImported();
       closeChat();
+      stopProseDictation();
       setScreenBack(null);
       removeEventListener('scroll', onBodyScroll);
       removeEventListener('touchstart', tStart); removeEventListener('touchmove', tMove); removeEventListener('touchend', tEnd);

@@ -953,3 +953,7 @@ body.draw-on .selbar, body.draw-on .picbar, body.draw-on .tablebar, body.draw-on
 .ra-spin { width: 15px; height: 15px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; flex: 0 0 auto; display: inline-block; animation: raSpin .75s linear infinite; }
 .ra-spin[hidden] { display: none; }
 @keyframes raSpin { to { transform: rotate(360deg); } }
+
+/* Active prose dictation button & strip */
+.write-mic-btn.on { color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 50%; }
+.dict-bar .ic { color: var(--accent); flex: 0 0 auto; }

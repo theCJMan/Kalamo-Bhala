@@ -373,16 +373,21 @@ export function spokenToLatexOffline(spoken) {
   s = s.replace(/\breason\s+(.+)$/i, (m, r) => `\\quad [\\text{${r.trim()}}]`);
 
   // Operators & Relations (multi-word comparisons before "equals" so "equal" is not split first)
-  s = s.replace(/\b(?:is\s+)?not\s+equal\s+to\b/g, '\\neq');
-  s = s.replace(/\b(?:is\s+)?less\s+than\s+or\s+equal\s+to\b/g, '\\leq');
-  s = s.replace(/\b(?:is\s+)?greater\s+than\s+or\s+equal\s+to\b/g, '\\geq');
+  s = s.replace(/\b(?:is\s+)?not\s+equal(?:\s+to)?\b/g, '\\neq');
+  s = s.replace(/\b(?:is\s+)?(?:less\s+(?:than\s+)?or\s+equal(?:\s+to)?|equals?(?:\s+to)?\s+or\s+less\s+than)\b/g, '\\leq');
+  s = s.replace(/\b(?:is\s+)?(?:greater\s+(?:than\s+)?or\s+equal(?:\s+to)?|equals?(?:\s+to)?\s+or\s+greater\s+than)\b/g, '\\geq');
+  s = s.replace(/\b(?:is\s+)?less\s+than\b/g, '<');
+  s = s.replace(/\b(?:is\s+)?greater\s+than\b/g, '>');
   s = s.replace(/\bplus\s+or\s+minus\b/g, '\\pm');
   s = s.replace(/\bplus\b/g, '+');
   s = s.replace(/\bminus\b/g, '-');
-  s = s.replace(/\btimes\b/g, '\\times');
-  s = s.replace(/\bdivided\s+by\b/g, '\\div');
+  s = s.replace(/\b(?:times|multiplied\s+by|multiply(?:\s+sign)?)\b/g, '\\times');
+  s = s.replace(/\b(?:divided\s+by|divide(?:\s+sign)?)\b/g, '\\div');
   s = s.replace(/\bequals?\b/g, '=');
   s = s.replace(/\bdegrees?\b/g, '^{\\circ}');
+  // Spoken small numbers (e.g. "three is equal or greater than 5" -> "3 \geq 5")
+  const NUM_WORDS = { zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10' };
+  s = s.replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine|ten)\b/g, (m) => NUM_WORDS[m] || m);
 
   return s.replace(/\s+/g, ' ').trim();
 }
@@ -470,6 +475,7 @@ export async function startMathDictation({ onFormula, onInterim = () => {}, onSt
   if (!startDict) return null;
   const subj = () => (getSubject ? getSubject() : subject);
   return startDict({
+    raw: true,
     label: subj() === 'maths' ? 'Math Dictation' : 'Science Dictation',
     hint: subj() === 'chemistry' ? 'speak chemistry (e.g. "two H two plus O two yields two H two O")'
       : subj() === 'physics' ? 'speak physics (e.g. "F net equals m a" or "nine point eight metres per second squared")'

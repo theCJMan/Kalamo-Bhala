@@ -62,6 +62,7 @@ const ICONS = {
   'align-justify': 'M4 6h16M4 10h16M4 14h16M4 18h16',
   retry: 'M20 12a8 8 0 11-2.3-5.7L20 8.5M20 4v4.5h-4.5',
   speaker: 'M4.5 9.5h3.5l4.5-4v13l-4.5-4H4.5zM16 9a4.5 4.5 0 010 6M18.5 6.5a8 8 0 010 11',
+  mic: 'M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v4M9 21h6',
   discard: 'M12 4a8 8 0 100 16 8 8 0 000-16zM6.3 6.3l11.4 11.4',
   copy: 'M9 9h10v11H9zM5 15H4V5h10v1',
 };
@@ -112,10 +113,12 @@ export function setScreenBack(fn, steps = null) { screenBack = fn; screenSteps =
 
 let routeFn = null;
 let current = '#/';
+let settingsBack = '#/';
 let popping = false;
 let pos = 0;              // index of the current history entry above the app's first one
 let trimTo = null;        // our own history.go() down to this index is under way: its popstate is not a Back
 export const currentRoute = () => current;
+export const getSettingsBack = () => settingsBack;
 /** The screen above another one, for Back. null: leave the app. */
 function parentOf(hash) {
   const parts = hash.replace(/^#\/?/, '').split('/');
@@ -123,7 +126,7 @@ function parentOf(hash) {
     if (parts[1] === 'prompt') return '#/settings/prompts';
     if (parts[1] === 'collection') return '#/settings/collections';
     if (parts[1]) return '#/settings';
-    return '#/';
+    return settingsBack;
   }
   if (parts[0] === 'setup') return { storage: '#/setup/welcome', ai: '#/setup/storage' }[parts[1]] || null;
   if (parts[0] === 'write') return '#/';
@@ -191,7 +194,11 @@ export function startHistory(route) {
 }
 /** Show a screen. */
 export function navigate(hash, fromBack) {
-  current = hash || '#/';
+  const next = hash || '#/';
+  if (next.startsWith('#/settings') && !current.startsWith('#/settings')) {
+    settingsBack = current.startsWith('#/write/') ? current : '#/';
+  }
+  current = next;
   history.replaceState(history.state, '', current);
   routeFn(current);
   if (!fromBack) backChanged();
