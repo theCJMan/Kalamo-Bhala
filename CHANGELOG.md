@@ -1,5 +1,31 @@
 # Changes
 
+## 1.13.42 (24 December 2026)
+
+- **Out-of-the-Box Google Drive Sign-In on Desktop:** Fixed `"client_secret is missing"` on fresh Desktop installs (Windows, macOS, Linux) so new users can sign in to Google Drive immediately with zero manual setup.
+- **Clearer Update-Check Diagnostics:** When Check for Updates cannot reach GitHub (e.g. firewall, antivirus SSL inspection, or timeout), Kalamo now displays the exact underlying reason.
+
+## 1.13.41 (23 December 2026)
+
+- **Spoken Punctuation & Safe Math/Science Symbols (10 Languages, Desktop & Phone):** Dictated punctuation commands (`comma`, `full stop`, `decimal point`, `colon`, `semicolon`, `question mark`, `exclamation`, `new line`, `new paragraph`, smart `quote` / `double quote`, `dash`, `m dash`, `back slash`, `open/close braces`, `pipe sign`) and safe math/science symbols (`degrees Celsius`, `plus or minus`, `divide sign`, `multiply sign`, `reversible arrow`, `therefore symbol`, `pi symbol`, `ohm symbol`) convert cleanly across English, Afrikaans, Dutch, German, French, Spanish, Portuguese, Italian, isiZulu, and isiXhosa — with `"literal <word>"` escape and a Settings toggle.
+- **In-App Mobile Prose Dictation (`🎙`):** New header microphone button on the phone supporting both Free phone speech recognition and direct AI dictation (OpenRouter, OpenAI, or Google Gemini) wired to the spoken-punctuation layer.
+- **Mobile Settings Returns Directly to Your Open Document:** Exiting Mobile Settings now takes you straight back to the document you were editing instead of returning to the Projects screen.
+- **Math Dictation Comparison Upgrades:** Added `greater than` / `less than`, reversed phrasing (`is equal (to) or greater than`, `greater or equal`), and spoken small numbers.
+
+## 1.13.37 (22 December 2026)
+
+- **Multi-Language Read Aloud (Desktop & Phone):**
+  - **Offline Neural Voice Packs:** Downloadable commercial-safe Piper neural voices cached in-browser — including **South African Afrikaans (`af_ZA-google-medium`)**, English, Dutch, French, and German — with SHA-256 verification, fast look-ahead streaming, loading spinner, and local `.onnx` import.
+  - **Multi-Provider AI Read Aloud:** Stream natural voices via OpenRouter, OpenAI direct, or Google Gemini direct with strict verbatim reading.
+  - **Read Aloud Language Picker Popup:** Choose the spoken language right when pressing Read Aloud (with searchable 47-language AI selector and Afrikaans spoken Math/Science localization), plus offline language auto-detection and cursor-to-end reading.
+- **Math & Science Editor Polish:** Short inline `$ 4x $` conversion, one-tap `$`/`$$` Block ↔ Inline toggle, unified crisp SVG icons across Desktop and Phone, single-submenu Mobile Math Bar toggle, and `/sci` domain preservation.
+
+## 1.13.26 (18 December 2026)
+
+- **MS Word–Style Contextual Math & Unified Science Ribbons (Desktop & Phone):** Auto-swapping Math & Science toolbars with all 11 structures, categorized symbols, My Equations, Tab slot jumping, collapsible toolbar toggle, and MS Word `.docx` OMML equation import.
+- **Offline Math & Science Step Checker + Student Tutor & Teacher Marking:** Deterministic offline algebraic, physics unit-arithmetic, and chemistry atom-balance verification alongside Socratic Student Tutor hints and CAPS Teacher Marking tools.
+- **Reclaimed Editor Space:** Consolidated top bars (removed Bar B, moved Document Name & Lock into Bar A, moved Save status & Version History to the footer).
+
 ## 1.13.23 (10 December 2026)
 
 - **Multiple Libraries (Desktop & Phone):** Optional **Multiple Libraries** mode (**Settings → Global → Libraries**, off by default) with a resizable **Libraries Binder** on Desktop and **Libraries pill** on Phone. Every library has 100% isolated settings, appearance, tools, languages, backup folder, Cloud Sync folder, prompts, model collections, and AI keys, with one-click full duplication and a built-in No-Folder-Sharing safety rule.
