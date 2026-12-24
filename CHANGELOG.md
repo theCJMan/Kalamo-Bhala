@@ -1,5 +1,9 @@
 # Changes
 
+## 1.13.43 (24 December 2026)
+
+- **Reliable HTTPS on Every Windows, Mac & Linux Machine:** Bundled Mozilla's official CA certificate store (`kalamo/cacert.pem`, MPL-2.0) alongside the OS certificate store across all outbound HTTPS requests (Check for Updates, Google Drive, OneDrive, AI Chat, Voice, and Image downloads). Fixes `[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate` on fresh Windows laptops.
+
 ## 1.13.42 (24 December 2026)
 
 - **Out-of-the-Box Google Drive Sign-In on Desktop:** Fixed `"client_secret is missing"` on fresh Desktop installs (Windows, macOS, Linux) so new users can sign in to Google Drive immediately with zero manual setup.
