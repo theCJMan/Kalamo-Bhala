@@ -1,5 +1,12 @@
 # Changes
 
+## 1.13.65 (26 December 2026)
+
+- **Unified Fast Onboarding on Desktop & Phone:** Both Desktop and Phone (`app.kalamobhala.com`) now share the exact same streamlined first-run flow: Sign in with Google or Microsoft → Optional Raptor Write backup import (with auto-advance and automatic cloud sync) → Background Cloud Sync folder picker (newest projects synced first) → Your AI Key (1-click OpenRouter or direct OpenAI / Anthropic / Google / xAI keys) → Starter project & subject setup with optional collapsed Example Projects accordion.
+- **Instant Document Creation & Smart Auto-Naming (Desktop & Phone):** Creating a new document opens immediately with the cursor in the editor and an inline 1-line `Doc name` field, automatically naming the document from your first 1–3 words if left blank.
+- **Cleaner Phone Project Binder:** Single-item binder selection, split `+` (New: Camera, Dictate, Document, Folder) and `↓` (Import: Audio, Camera, Document, Folder, Image) menus with adaptive most-used sorting, direct Trash deletion, and `Recycle bin` in the project menu.
+- **Improved Word (`.docx`) Math & List Import:** Cleaner Word equation import and sequential ordered lists so imported Word documents open directly in Formatted view, plus universal busy loading indicators across Chat, AI Pictures, Read Aloud, and Setup.
+
 ## 1.13.43 (24 December 2026)
 
 - **Reliable HTTPS on Every Windows, Mac & Linux Machine:** Bundled Mozilla's official CA certificate store (`kalamo/cacert.pem`, MPL-2.0) alongside the OS certificate store across all outbound HTTPS requests (Check for Updates, Google Drive, OneDrive, AI Chat, Voice, and Image downloads). Fixes `[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate` on fresh Windows laptops.
