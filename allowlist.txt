@@ -1,0 +1,2 @@
+# Live channel: ALLOW_ALL 256-bit SHA-256 checksum (all signed-in users permitted)
+f452bcbbcb634e3af8b45dddad787c406cd8e6cae9af93107e3b596ebf3f85a6

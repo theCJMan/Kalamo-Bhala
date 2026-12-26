@@ -253,3 +253,13 @@ async function toWav16k(blob) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
   return btoa(bin);
 }
+
+/** Transcribe an imported audio File/Blob into plain text with spoken-punctuation cleanup. */
+export async function transcribeAudioFile(blob, signal) {
+  if (!navigator.onLine) throw new Error('Audio transcription needs an internet connection.');
+  const target = pickAiTranscribeTarget();
+  if (!target) throw new Error('Add an OpenRouter, OpenAI, or Google Gemini API key in Settings → AI & keys to transcribe audio files.');
+  const wavB64 = await toWav16k(blob);
+  const raw = await transcribeDirect(target, wavB64, activeLang(), signal);
+  return applySpokenPunctuation(raw, { lang: activeLang(), enabled: spokenPunctOn(), autoCap: true }) || raw;
+}

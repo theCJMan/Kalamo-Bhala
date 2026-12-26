@@ -16,6 +16,7 @@ import { startSignIn } from './oauth.js';
 import { chooseCloudFolder, useCloudFolder, OTHER_CLOUDS } from './setup.js';
 import { checkForUpdate } from './update.js';
 import { pickModel } from './modelpick.js';
+import { isTestChannel } from './auth_gate.js';
 
 function page(root, titleText, back, ...content) {
   root.replaceChildren(h('div', { class: 'screen' },
@@ -201,7 +202,26 @@ export function mountSettings(root, group) {
       h('div', { class: 't' }, h('b', {}, w), h('span', {}, groupOf(g).name)), icon('chevron')))
       : [h('div', { class: 'empty' }, h('b', {}, 'No setting found'), 'Try another word, for example key, colour or sync.')]));
   });
-  page(root, 'Settings', getSettingsBack(), q, rows, found,
+  const testResetBtn = isTestChannel()
+    ? h('div', { style: { marginTop: '18px' } },
+        button('Reset Test App (Fresh Install)', async () => {
+          const ok = await confirmSheet('Reset Kalamo Test?', 'This clears all local test settings, keys, and local projects on this phone so you can test a brand-new install from Screen 0. Cloud Drive files are NOT deleted.', { ok: 'Reset Test App', danger: true });
+          if (!ok) return;
+          try { sessionStorage.clear(); } catch (e) { /* ignore */ }
+          try { localStorage.clear(); } catch (e) { /* ignore */ }
+          try {
+            if (indexedDB.databases) {
+              const dbs = await indexedDB.databases();
+              await Promise.all(dbs.map((d) => d.name && new Promise((res) => { const r = indexedDB.deleteDatabase(d.name); r.onsuccess = r.onerror = r.onblocked = res; })));
+            } else {
+              await new Promise((res) => { const r = indexedDB.deleteDatabase('kalamo'); r.onsuccess = r.onerror = r.onblocked = res; });
+            }
+          } catch (e) { /* ignore */ }
+          location.replace(location.origin + location.pathname + '#/auth');
+          location.reload();
+        }, 'danger wide'))
+    : null;
+  page(root, 'Settings', getSettingsBack(), q, rows, found, testResetBtn,
     h('p', { class: 'note', style: { marginTop: '18px' } }, 'Kalamo Bhala mobile. Your writing is plain Markdown files, the same as on the desktop. The OpenRouter key and the Google, Microsoft or Dropbox sign-in stay on this phone.'));
   // back from Microsoft's or Dropbox's sign-in that was started from Storage: carry on with the folder chooser
   const after = takeAfterSignIn();

@@ -13,9 +13,10 @@ import * as fs from './vfs.js';
 import * as L from './library.js';
 import * as ai from './ai.js';
 import { getKey, importModel } from './settings.js';
-import { shrinkPhoto, dataUrl, saveOriginal } from './pictures.js';
+import { shrinkPhoto, dataUrl, saveOriginal, savePicture, stampStem } from './pictures.js';
 import { openCamera, pickImages, pickFiles } from './camera.js';
 import { requestSync } from './main.js';
+import { nextNumberedName, extractFirstThreeWords } from './quick_actions.js';
 
 export const PHOTO_PROMPT = 'This is a photo of notes (printed or handwritten; a page of class notes, a whiteboard or a slide). Write out ' +
   'all the text in it exactly as it is, as Markdown: headings with #, lists, tables as Markdown tables. Keep every ' +
@@ -277,28 +278,11 @@ export async function importDocuments(pid, parent) {
     return false;
   });
   if (!files.length) return;
-  const hasPdf = files.some((f) => extOf(f.name) === 'pdf');
-  const model = importModel();
-  const { info, each } = hasPdf ? await perPicture(model) : { info: null, each: null };
-  const choice = await new Promise((resolve) => {
-    const hasImportKey = ai.hasKeyFor(model);
-    const aiBox = h('input', { type: 'checkbox', checked: hasImportKey, disabled: !hasImportKey });
-    let out = null;
-    const s = sheet({
-      title: 'Import documents',
-      body: h('div', {},
-        h('p', {}, files.length === 1 ? 'Each file becomes one document in this folder:' : `${files.length} files; each becomes one document in this folder:`),
-        h('ul', { class: 'file-list' }, files.map((f) => h('li', {}, f.name, h('small', { class: 'muted' }, ` · ${Math.max(1, Math.round(f.size / 1024)).toLocaleString('en')} KB`)))),
-        hasPdf ? h('label', { class: 'check' }, aiBox, h('span', {}, 'PDF pages without text (scans): let the AI read them',
-          h('small', { class: 'muted' }, hasImportKey ? `${info?.name || model}, ${each != null ? 'about ' + ai.money(each) + ' a page' : 'the cost is shown when it is done'}. Unticked, such pages come in as pictures.`
-            : 'Needs an AI API key (Settings → AI & keys). Such pages come in as pictures.'))) : null,
-        h('p', { class: 'muted small' }, 'It runs in the background: you can go on writing.')),
-      onClose: () => resolve(out),
-      actions: [button('Cancel', () => s.close('done'), 'ghost'), button('Import', () => { out = { ai: aiBox.checked }; s.close('done'); }, 'primary')],
-    });
-  });
-  if (!choice) return;
-  for (const f of files) enqueue(f.name, (T) => readDocument(T, pid, parent, f, choice.ai));
+  // Skip redundant confirmation popup — import immediately in the background
+  const pref = fs.kvGet('import_mode_default', '');
+  const useAi = pref === 'free' ? false : ai.hasKeyFor(importModel());
+  toast(files.length === 1 ? `Importing "${files[0].name}" in the background…` : `Importing ${files.length} files in the background…`);
+  for (const f of files) enqueue(f.name, (T) => readDocument(T, pid, parent, f, useAi));
 }
 
 async function readDocument(T, pid, parent, file, useAi) {
@@ -380,4 +364,251 @@ async function readPdf(T, pid, file, pics, useAi) {
     const extra = ` (${keep.length} of ${pdf.total} page(s)${scans.length ? `; the AI read ${done} page(s) for ${ai.money(cost)}` : ''})`;
     return { md, extra };
   } finally { pdf.close(); }
+}
+
+export const isCreditError = (msg) => /402|credit|balance|insufficient|quota|billing|payment required/i.test(String(msg || ''));
+
+/**
+ * Import a single file (document, PDF, or image) into pid/parent for the guided onboarding queue.
+ * - mode === 'free': never uses paid AI on images or scanned PDFs (only uses AI if model is explicitly free).
+ * - mode === 'ai': uses configured AI import model; on credit/billing error calls onCreditError and moves on cleanly.
+ */
+export async function importSingleFileGuided(pid, parent, file, { mode = 'free', onProgress = () => {}, onCreditError = () => {} } = {}) {
+  const ext = extOf(file.name);
+  const stem = file.name.replace(/\.[^.]+$/, '') || 'Imported';
+  const model = importModel();
+  const modelIsFree = /:free$/i.test(model) || model === 'openrouter/free';
+  const allowAi = (mode === 'ai' || modelIsFree) && navigator.onLine && ai.hasKeyFor(model);
+  const T = {
+    stopped: false,
+    stopNote: '',
+    set: (label, pct) => onProgress(label, pct),
+    onStop: () => {},
+  };
+
+  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'heic'].includes(ext) || String(file.type || '').startsWith('image/')) {
+    const off = await import('./office.js');
+    const pics = new off.Pictures(stem, (rel) => fs.exists(`${pid}/${rel}`));
+    const raw = new Uint8Array(await file.arrayBuffer());
+    const imgMd = pics.add(raw, ext || 'jpg', stem) || '';
+    for (const p of pics.list) await fs.write(`${pid}/images/${p.name}`, { blob: p.blob, mime: p.blob.type });
+    let body = relink(imgMd.trim(), parent);
+    if (allowAi) {
+      onProgress(`Reading ${file.name} with AI…`, 45);
+      const { info } = await perPicture(model);
+      const r = await aiRead(T, await dataUrl(file), PAGE_PROMPT.replace('{page}', '1'), model, info);
+      if (r.error) {
+        if (isCreditError(r.error)) onCreditError(file.name, r.error);
+      } else if (r.text && r.text.trim()) {
+        body = r.text.trim() + (body ? '\n\n' + body : '');
+      }
+    }
+    const rel = await newDoc(pid, parent, stem, `*Imported from ${file.name} on ${today()}.*\n\n` + body + '\n');
+    return { rel, skippedCredit: false };
+  }
+
+  if (DOC_EXT.includes(ext)) {
+    if (ext === 'pdf' && allowAi) {
+      const { openPdf, pagesToMarkdown } = await import('./pdfread.js');
+      const off = await import('./office.js');
+      const pics = new off.Pictures(stem, (rel) => fs.exists(`${pid}/${rel}`));
+      const pdf = await openPdf(await file.arrayBuffer(), { onPage: (n, total) => onProgress(`Reading ${file.name} (${n}/${total})…`, 10 + 30 * n / total), stopped: () => false });
+      try {
+        const { info } = await perPicture(model);
+        const scans = pdf.pages.filter((p) => p.scanned);
+        let creditHit = false;
+        for (const [i, p] of scans.entries()) {
+          if (creditHit) break;
+          onProgress(`AI reading ${file.name} p.${p.n} (${i + 1}/${scans.length})…`, 45 + 40 * i / Math.max(1, scans.length));
+          const r = await aiRead(T, await dataUrl(await pdf.picture(p.n, 1600, 0.8)), PAGE_PROMPT.replace('{page}', p.n), model, info);
+          if (r.error) {
+            if (isCreditError(r.error)) { creditHit = true; onCreditError(file.name, r.error); }
+            break;
+          }
+          p.aiText = r.text;
+          p.aiPicture = /\[Picture\]/i.test(r.text);
+        }
+        const pictures = {};
+        const wanted = pdf.pages.filter((p) => (p.hasImage && (p.aiText == null ? !p.scanned : p.aiPicture)) || (p.scanned && p.aiText == null && p.hasImage));
+        for (const p of wanted) {
+          const blob = await pdf.picture(p.n);
+          const md = pics.add(new Uint8Array(await blob.arrayBuffer()), 'jpg', `Page ${p.n} of ${file.name}`);
+          if (md) pictures[p.n] = md.trim();
+          if (p.aiText) p.aiText = p.aiText.replace(/\[Picture\]/gi, '');
+        }
+        for (const p of pics.list) await fs.write(`${pid}/images/${p.name}`, { blob: p.blob, mime: p.blob.type });
+        const md = pagesToMarkdown(pdf.pages, pdf.pages, pictures);
+        const rel = await newDoc(pid, parent, stem, `*Imported from ${file.name} on ${today()}.*\n\n` + relink(resolveNotes(md.trim() || '(No text could be read.)\n'), parent));
+        return { rel, skippedCredit: creditHit };
+      } finally { pdf.close(); }
+    }
+    await readDocument(T, pid, parent, file, allowAi);
+    return { rel: null, skippedCredit: false };
+  }
+
+  return { rel: null, skippedCredit: false };
+}
+
+/**
+ * Quick Camera action ("+" menu, empty-state screen & Step 4):
+ * Allows multiple snaps until the user taps Done, then immediately returns so the user can keep working
+ * while saving original photos + running optional AI OCR completely in the background.
+ */
+export async function importQuickCameraPhotos(pid, parent, { useAi = true, onCreated = () => {}, onUpdated = () => {} } = {}) {
+  const shots = await openCamera({ title: 'Take photos' });
+  if (!shots || !shots.length) return null;
+
+  toast(shots.length === 1 ? 'Importing photo in the background…' : `Importing ${shots.length} photos in the background…`);
+  enqueue(`Camera (${shots.length} photo${shots.length === 1 ? '' : 's'})`, async (T) => {
+    T.set('Saving original photos…', 10);
+    const numStem = nextNumberedName(pid, parent);
+    const rel = await newDoc(pid, parent, numStem, '');
+    const saved = [];
+    const originals = [];
+    const stem = stampStem('photo');
+    for (let i = 0; i < shots.length; i++) {
+      const pic = await savePicture(pid, rel, shots[i].blob, `${stem}_${i + 1}`);
+      saved.push({ blob: shots[i].blob, src: pic.src, name: `${numStem} ${i + 1}.jpg` });
+      try { originals.push(await saveOriginal(pid, shots[i].blob, `${numStem} ${i + 1}.jpg`)); } catch (e) { /* keep going */ }
+    }
+    if (originals.length) await noteOriginals(pid, rel, originals);
+
+    const initialMd = saved.map((s) => `![](${s.src})`).join('\n\n') + '\n';
+    await L.saveDoc(pid, rel, initialMd);
+    onCreated(rel);
+
+    // If AI mode requested, online, and AI key is available, OCR each photo while ALWAYS keeping every original photo
+    const model = importModel();
+    if (useAi && navigator.onLine && ai.hasKeyFor(model)) {
+      const { info } = await perPicture(model);
+      const blocks = [];
+      let anyText = '';
+      for (let i = 0; i < saved.length; i++) {
+        if (T.stopped) { blocks.push(`![](${saved[i].src})`); continue; }
+        T.set(`Reading photo ${i + 1} of ${saved.length}…`, 25 + 65 * i / saved.length);
+        let ocrText = '';
+        try {
+          const img = await dataUrl(saved[i].blob);
+          const r = await aiRead(T, img, PHOTO_PROMPT, model, info);
+          if (!r.error && r.text && r.text.trim()) {
+            ocrText = r.text.trim();
+            if (!anyText) anyText = ocrText;
+          }
+        } catch (e) { /* fall back to photo only */ }
+        blocks.push(ocrText ? `![](${saved[i].src})\n\n${ocrText}` : `![](${saved[i].src})`);
+      }
+      if (anyText && fs.exists(`${pid}/${rel}`)) {
+        T.set('Updating document with text…', 95);
+        const finalMd = blocks.join('\n\n') + '\n';
+        await L.saveDoc(pid, rel, finalMd);
+        let finalRel = rel;
+        const autoTitle = extractFirstThreeWords(anyText);
+        if (autoTitle) {
+          try {
+            const dir = parent ? `${pid}/${parent}/` : `${pid}/`;
+            let target = autoTitle;
+            for (let n = 2; fs.exists(`${dir}${target}.md`); n++) target = `${autoTitle} (${n})`;
+            finalRel = await L.renameNode(pid, rel, target);
+          } catch (e) { /* keep numbered name */ }
+        }
+        finished(pid, finalRel, 'Photos imported with OCR (originals kept).');
+        onUpdated(rel, finalRel, finalMd);
+        return;
+      }
+    }
+    finished(pid, rel, saved.length === 1 ? 'Photo imported to new document.' : `${saved.length} photos imported to new document.`);
+  });
+  return 'queued';
+}
+
+/** Browse for a folder on the device, auto-create matching subfolder inside `parent`, and import all files in the background. */
+export async function importFolderDirect(pid, parent) {
+  const files = await new Promise((resolve) => {
+    const input = h('input', { type: 'file', multiple: true, webkitdirectory: '', directory: '', class: 'hidden', 'aria-hidden': 'true' });
+    let done = false;
+    const finish = (arr) => { if (done) return; done = true; input.remove(); resolve(arr); };
+    input.addEventListener('change', () => finish([...(input.files || [])]));
+    input.addEventListener('cancel', () => finish([]));
+    document.body.append(input);
+    input.click();
+  });
+  const valid = files.filter((f) => f && !f.name.startsWith('.'));
+  if (!valid.length) return;
+  const rel0 = valid[0].webkitRelativePath || '';
+  const rootName = rel0.includes('/') ? rel0.split('/')[0] : '';
+  let targetParent = parent || '';
+  if (rootName) {
+    const targetPath = targetParent ? `${targetParent}/${rootName}` : rootName;
+    if (!fs.exists(`${pid}/${targetPath}`)) {
+      try { targetParent = await L.createNode(pid, targetParent, 'folder', rootName); } catch (e) { /* keep parent */ }
+    } else {
+      targetParent = targetPath;
+    }
+  }
+  const pref = fs.kvGet('import_mode_default', '');
+  const mode = pref === 'free' ? 'free' : (ai.hasKeyFor(importModel()) ? 'ai' : 'free');
+  toast(`Importing ${valid.length} file${valid.length === 1 ? '' : 's'} from "${rootName || 'folder'}" in the background…`);
+  for (const file of valid) {
+    enqueue(file.name, async (T) => {
+      await importSingleFileGuided(pid, targetParent, file, {
+        mode,
+        onProgress: (lbl, pct) => T.set(lbl, pct),
+      });
+      finished(pid, targetParent, `Imported "${file.name}".`);
+    });
+  }
+}
+
+/** Pick image(s) from the phone gallery and import into one document in the background (no extra confirm popup, keeps originals). */
+export async function importGalleryImagesDirect(pid, parent) {
+  const files = await pickImages();
+  if (!files.length) return;
+  const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const pref = fs.kvGet('import_mode_default', '');
+  const useAi = pref === 'free' ? false : (navigator.onLine && ai.hasKeyFor(importModel()));
+  toast(sorted.length === 1 ? 'Importing image in the background…' : `Importing ${sorted.length} images in the background…`);
+  enqueue(sorted.length === 1 ? sorted[0].name : `${sorted.length} images`, async (T) => {
+    T.set('Saving images…', 15);
+    const base = sorted[0].name.replace(/\.[^.]+$/, '') || nextNumberedName(pid, parent);
+    const rel = await newDoc(pid, parent, base, '');
+    const saved = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const small = await shrinkPhoto(sorted[i]);
+      const pic = await savePicture(pid, rel, small, sorted[i].name.replace(/\.[^.]+$/, ''));
+      saved.push({ blob: small, src: pic.src, name: sorted[i].name });
+    }
+    const blocks = [];
+    const model = importModel();
+    const { info } = useAi ? await perPicture(model) : { info: null };
+    for (let i = 0; i < saved.length; i++) {
+      let ocrText = '';
+      if (useAi && !T.stopped) {
+        T.set(`Reading image ${i + 1} of ${saved.length}…`, 30 + 60 * i / saved.length);
+        try {
+          const r = await aiRead(T, await dataUrl(saved[i].blob), PHOTO_PROMPT, model, info);
+          if (!r.error && r.text && r.text.trim()) ocrText = r.text.trim();
+        } catch (e) { /* keep image only */ }
+      }
+      blocks.push(ocrText ? `![](${saved[i].src})\n\n${ocrText}` : `![](${saved[i].src})`);
+    }
+    await L.saveDoc(pid, rel, blocks.join('\n\n') + '\n');
+    finished(pid, rel, sorted.length === 1 ? `Imported "${sorted[0].name}".` : `Imported ${sorted.length} images.`);
+  });
+}
+
+/** Browse for audio file(s) and transcribe each into a new Markdown document in the background. */
+export async function importAudioFiles(pid, parent) {
+  const files = await pickFiles('audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac', { multiple: true });
+  if (!files.length) return;
+  const { transcribeAudioFile } = await import('./dictate_prose.js');
+  toast(files.length === 1 ? `Transcribing "${files[0].name}" in the background…` : `Transcribing ${files.length} audio files in the background…`);
+  for (const file of files) {
+    enqueue(file.name, async (T) => {
+      T.set(`Transcribing "${file.name}"…`, 40);
+      const text = await transcribeAudioFile(file);
+      const stem = file.name.replace(/\.[^.]+$/, '') || nextNumberedName(pid, parent);
+      const rel = await newDoc(pid, parent, stem, `*Transcribed from ${file.name} on ${today()}.*\n\n${text || '(No speech detected.)'}\n`);
+      finished(pid, rel, `Transcribed "${file.name}".`);
+    });
+  }
 }

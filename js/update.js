@@ -3,11 +3,17 @@
 // nothing changes while you write until you tap it.
 import { h, toast } from './util.js';
 import { CONFIG } from './config.js';
+import { isTestChannel, isAuthed } from './auth_gate.js';
 
 let reg = null;
 let shown = false;
 
 function offer(version) {
+  // On Test builds while still idle on Screen 0 (#/auth) before sign-in starts, auto-apply immediately
+  // so we never test stale cache — but never interrupt an active sign-in or already-signed-in session!
+  if (isTestChannel() && !isAuthed() && !window.__kalamoAuthBusy && (!location.hash || location.hash === '#/auth')) {
+    if (reg && reg.waiting) { apply(); return; }
+  }
   if (shown) return;
   shown = true;
   const bar = h('div', { class: 'banner', role: 'status' },
@@ -34,6 +40,7 @@ export async function startUpdates() {
   if (reg.waiting && navigator.serviceWorker.controller) offer();
   watch(reg.installing);
   reg.addEventListener('updatefound', () => watch(reg.installing));
+  checkForUpdate(false);
   setInterval(() => checkForUpdate(false), 4 * 3600 * 1000);
   // the offline copy can be dropped by the phone while Kalamo runs: check it at start and when back online
   navigator.serviceWorker.addEventListener('message', (e) => {

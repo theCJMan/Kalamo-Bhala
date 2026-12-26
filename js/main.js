@@ -9,6 +9,7 @@ import { isCloud, provider, setAfterSignIn, PROVIDERS } from './storage.js';
 import { mountProjects } from './projects.js';
 import { mountWrite, unmountWrite, flushWrite } from './write.js';
 import { mountSetup, useCloudFolder } from './setup.js';
+import { isAuthed, mountAuthGate, finishAuthGateRedirect, restoreTestAuthAfterRedirect } from './auth_gate.js';
 import { mountSettings, mountPrompts, mountPrompt, mountCollections, mountCollection } from './settingsui.js';
 import { startUpdates } from './update.js';
 import * as ai from './ai.js';
@@ -22,6 +23,8 @@ export function requestSync() { if (isCloud()) syncSoon(); }
 function runSync() { return sync.syncNow({ beforeSync: flushWrite }); }
 window.kalamoFlush = flushWrite;
 
+let authGateError = '';
+
 function route(hash) {
   const parts = hash.slice(2).split('/').map(decodeURIComponent);
   const setupDone = kvGet('setup_step') === 'done' && storageMode();
@@ -30,6 +33,16 @@ function route(hash) {
   setScreenBack(null);
   closeAllSheets();
   window.scrollTo(0, 0);
+  // Screen 0: OAuth login gate (before Setup Step 1) on both Live (once) and Test (every session)
+  if (!isAuthed() && parts[0] !== 'auth') { navigate('#/auth'); return; }
+  if (parts[0] === 'auth') {
+    const err = authGateError;
+    authGateError = '';
+    return mountAuthGate(app, {
+      initialError: err,
+      onUnlocked: () => navigate(setupDone ? '#/' : '#/setup'),
+    });
+  }
   if (!setupDone && parts[0] !== 'setup') { navigate('#/setup'); return; }
   switch (parts[0]) {
     case 'setup': return mountSetup(app, parts[1]);
@@ -48,6 +61,7 @@ function route(hash) {
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window.__kalamoInstall = e; });
 
 async function boot() {
+  restoreTestAuthAfterRedirect();
   try { await fs.open(); } catch (e) {
     app.textContent = `This browser does not let Kalamo keep files on the phone (${e.message}). A private window cannot be used.`;
     return;
@@ -65,17 +79,43 @@ async function boot() {
     if (!back) continue;
     if (back.ok) {
       await kvSet('last_cloud_error', null);
-      setAfterSignIn(back.then);
+      const gate = await finishAuthGateRedirect(back.then);
+      if (gate.handled) {
+        if (gate.ok) {
+          const setupDoneNow = kvGet('setup_step') === 'done' && storageMode();
+          history.replaceState(null, '', setupDoneNow ? '#/' : '#/setup');
+          toast('Signed in with Microsoft.');
+        } else {
+          authGateError = gate.message || 'Access denied.';
+          history.replaceState(null, '', '#/auth');
+        }
+      } else {
+        setAfterSignIn(back.then);
+        if (!back.then) toast(`Signed in to ${P.label}.`);
+      }
     } else {
       await kvSet('last_cloud_error', { provider: P.key, label: P.label, message: back.message, at: Date.now() });
       toast(back.message, 'error');
       if (!/cancelled/i.test(back.message || '')) authFail = { P, message: back.message, returnTo: back.returnTo, then: back.then };
     }
-    if (back.ok && !back.then) toast(`Signed in to ${P.label}.`);
     break;
   }
   const signin = back ? null : await finishSignIn();
-  if (signin) toast(signin.ok ? 'Signed in to OpenRouter. The key is saved on this phone.' : signin.message, signin.ok ? '' : 'error');
+  if (signin) {
+    toast(signin.ok ? 'Signed in to OpenRouter. The key is saved on this phone.' : signin.message, signin.ok ? '' : 'error');
+    // When OpenRouter sign-in succeeds from Step 3 (#/setup/ai):
+    // - If an existing cloud library was synced, finish setup straight into Projects (#/)
+    // - Otherwise advance to Step 4 (#/setup/purpose)
+    if (signin.ok && signin.returnTo === '#/setup/ai') {
+      if (kvGet('setup_rw_imported') || kvGet('setup_has_existing')) {
+        await kvSet('setup_step', 'done');
+        ai.ensureStandardCollections().catch(() => {});
+        history.replaceState(null, '', '#/');
+      } else {
+        history.replaceState(null, '', '#/setup/purpose');
+      }
+    }
+  }
   // Settings → Start with: the project that was open last time (when the app opens on the Projects page)
   if (startView() === 'last' && kvGet('setup_step') === 'done' && storageMode() && (!location.hash || location.hash === '#/' || location.hash === '#')) {
     const last = kvGet('last_project', '');

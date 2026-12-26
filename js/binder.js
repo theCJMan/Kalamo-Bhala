@@ -6,8 +6,9 @@ import { h, icon, ask, confirmSheet, actionSheet, toast, sheet, button, fmtWords
 import * as L from './library.js';
 import * as fs from './vfs.js';
 import { selectedDocs, setSelected } from './runner.js';
-import { startImport } from './imports.js';
+import { startImport, importDocuments, importFolderDirect, importGalleryImagesDirect, importAudioFiles, importQuickCameraPhotos } from './imports.js';
 import { pickTense } from './textjobs.js';
+import { sortedNewActions, recordNewAction, sortedImportActions, recordImportAction } from './quick_actions.js';
 
 /**
  * opts: { pid, current() -> rel, open(rel), renamed(oldRel, newRel), deleted(rel), pictures() (All pictures),
@@ -23,12 +24,57 @@ export function createBinder(opts) {
   const titleBtn = h('button', { type: 'button', class: 'title', 'aria-label': 'All projects' },
     h('span', { class: 'small' }, '‹ All projects'), titleB, titleS);
   const shade = h('div', { class: 'drawer-shade' });
-  const addPop = h('div', { class: 'binder-add-pop', role: 'menu', hidden: true },
-    h('button', { type: 'button', class: 'binder-add-opt', role: 'menuitem', onclick: () => { closeAddPop(); newItem('file', ''); } }, icon('doc'), h('span', {}, 'Document')),
-    h('button', { type: 'button', class: 'binder-add-opt', role: 'menuitem', onclick: () => { closeAddPop(); newItem('folder', ''); } }, icon('folder'), h('span', {}, 'Folder')));
-  const addBtn = h('button', { type: 'button', class: 'icon-btn binder-add-btn', 'aria-label': 'New document or folder', title: 'New', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-    onclick: (e) => { e.stopPropagation(); toggleAddPop(); } }, icon('plus'));
+  let selectedFolder = '';
+  let selectedNode = null; // { path, type: 'file'|'folder', name, locked }
+  const addPop = h('div', { class: 'binder-add-pop icons-only', role: 'menu', hidden: true });
+  const addBtn = h('button', { type: 'button', class: 'icon-btn binder-add-btn', 'aria-label': 'Add to selected folder', title: 'Add', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: (e) => { e.stopPropagation(); closeImpPop(); toggleAddPop(); } }, icon('plus'));
   const addWrap = h('div', { class: 'binder-add-wrap' }, addPop, addBtn);
+
+  const impPop = h('div', { class: 'binder-add-pop icons-only', role: 'menu', hidden: true });
+  const impBtn = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Import into selected folder', title: 'Import', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: (e) => { e.stopPropagation(); closeAddPop(); toggleImpPop(); } }, icon('down'));
+  const impWrap = h('div', { class: 'binder-add-wrap' }, impPop, impBtn);
+
+  function fillNewPop() {
+    const target = selectedFolder && fs.isFolder(`${pid}/${selectedFolder}`) ? selectedFolder : '';
+    addPop.replaceChildren(...sortedNewActions().map((act) => h('button', {
+      type: 'button',
+      class: 'binder-add-opt icon-only',
+      role: 'menuitem',
+      'aria-label': target ? `${act.label} in ${target.split('/').pop()}` : act.label,
+      title: act.label,
+      onclick: (e) => {
+        e.stopPropagation();
+        closeAddPop();
+        recordNewAction(act.id);
+        if (act.id === 'folder') newFolder(target);
+        else if (opts.onQuickAction) opts.onQuickAction(act.id, target);
+      },
+    }, icon(act.icon))));
+  }
+  function fillImpPop() {
+    const target = selectedFolder && fs.isFolder(`${pid}/${selectedFolder}`) ? selectedFolder : '';
+    impPop.replaceChildren(...sortedImportActions().map((act) => h('button', {
+      type: 'button',
+      class: 'binder-add-opt icon-only',
+      role: 'menuitem',
+      'aria-label': target ? `${act.label} into ${target.split('/').pop()}` : act.label,
+      title: act.label,
+      onclick: (e) => {
+        e.stopPropagation();
+        closeImpPop();
+        recordImportAction(act.id);
+        // Stay in the project binder while importing (never dump back to the old open doc);
+        // single-doc imports auto-open as soon as they finish.
+        if (act.id === 'document') importDocuments(pid, target);
+        else if (act.id === 'folder') importFolderDirect(pid, target);
+        else if (act.id === 'image') importGalleryImagesDirect(pid, target);
+        else if (act.id === 'camera') importQuickCameraPhotos(pid, target);
+        else if (act.id === 'audio') importAudioFiles(pid, target);
+      },
+    }, icon(act.icon))));
+  }
   function closeAddPop() {
     if (addPop.hidden) return;
     addPop.hidden = true;
@@ -37,9 +83,23 @@ export function createBinder(opts) {
   }
   function toggleAddPop() {
     const open = addPop.hidden;
+    if (open) fillNewPop();
     addPop.hidden = !open;
     addBtn.setAttribute('aria-expanded', String(open));
     addBtn.classList.toggle('open', open);
+  }
+  function closeImpPop() {
+    if (impPop.hidden) return;
+    impPop.hidden = true;
+    impBtn.setAttribute('aria-expanded', 'false');
+    impBtn.classList.remove('open');
+  }
+  function toggleImpPop() {
+    const open = impPop.hidden;
+    if (open) fillImpPop();
+    impPop.hidden = !open;
+    impBtn.setAttribute('aria-expanded', String(open));
+    impBtn.classList.toggle('open', open);
   }
   const el = h('aside', { class: 'drawer', 'aria-label': 'Binder', 'aria-hidden': 'true' },
     h('div', { class: 'drawer-head' },
@@ -49,11 +109,21 @@ export function createBinder(opts) {
     h('p', { class: 'drawer-hint' }, "Press and hold an item (or the project's name) for more."),
     h('div', { class: 'drawer-foot' },
       addWrap,
-      // import photos or documents at the top of the project (a folder's own Import… is in its press-and-hold menu)
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Import into this project', title: 'Import', onclick: () => { closeAddPop(); api.close(); startImport(pid, ''); } }, icon('down')),
-      opts.pictures ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'All pictures', title: 'All pictures', onclick: () => { closeAddPop(); api.close(); opts.pictures(); } }, icon('image')) : null,
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Trash', onclick: () => { closeAddPop(); showTrash(); } }, icon('trash'))));
-  el.addEventListener('click', (e) => { if (!addWrap.contains(e.target)) closeAddPop(); });
+      impWrap,
+      opts.pictures ? h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'All pictures', title: 'All pictures', onclick: () => { closeAddPop(); closeImpPop(); api.close(); opts.pictures(); } }, icon('image')) : null,
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Delete selected item', title: 'Delete selected', onclick: () => { closeAddPop(); closeImpPop(); deleteSelected(); } }, icon('trash'))));
+  el.addEventListener('click', (e) => {
+    if (!addWrap.contains(e.target)) closeAddPop();
+    if (!impWrap.contains(e.target)) closeImpPop();
+  });
+  tree.addEventListener('click', (e) => {
+    if (e.target === tree && (selectedFolder || selectedNode)) {
+      selectedFolder = '';
+      selectedNode = null;
+      render();
+      opts.onFolderSelect?.('', false);
+    }
+  });
   shade.addEventListener('click', () => api.close());
   longPress(titleBtn, () => projectMenu(), () => { api.close(); go('#/'); });
 
@@ -82,10 +152,18 @@ export function createBinder(opts) {
   function row(node, depth) {
     const cur = opts.current();
     const isFile = node.type === 'file';
+    // Only ONE item highlighted at a time: if a folder is explicitly selected, only that folder highlights;
+    // otherwise the active file highlights.
+    const folderActive = selectedNode && selectedNode.type === 'folder';
+    const isSelectedFolder = !isFile && folderActive && selectedNode.path === node.path;
+    const isCurrentFile = isFile && !folderActive && (selectedNode ? selectedNode.path === node.path : node.path === cur);
     const on = isFile && selectedDocs(pid).includes(node.path);
     const btn = h('button', {
-      type: 'button', role: 'treeitem', class: `node${isFile && node.path === cur ? ' current' : ''}${!isFile && openFolders.has(node.path) ? ' open' : ''}`,
-      'aria-expanded': isFile ? null : String(openFolders.has(node.path)), dataset: { path: node.path },
+      type: 'button', role: 'treeitem',
+      class: `node${isCurrentFile ? ' current' : ''}${isSelectedFolder ? ' selected-folder' : ''}${!isFile && openFolders.has(node.path) ? ' open' : ''}`,
+      'aria-expanded': isFile ? null : String(openFolders.has(node.path)),
+      'aria-selected': String(isFile ? isCurrentFile : isSelectedFolder),
+      dataset: { path: node.path },
     },
     isFile ? icon('doc') : icon('chevron', 'ic chev'),
     isFile ? null : icon('folder'),
@@ -94,12 +172,49 @@ export function createBinder(opts) {
     on ? h('i', { class: 'on', title: 'Used by AI prompts' }) : null,
     h('span', { class: 'w' }, node.words ? node.words.toLocaleString('en') : ''));
     longPress(btn, () => menu(node), () => {
-      if (isFile) { opts.open(node.path); api.close(); }
-      else { if (openFolders.has(node.path)) openFolders.delete(node.path); else openFolders.add(node.path); saveOpen(); render(); }
+      if (isFile) {
+        selectedNode = { path: node.path, type: 'file', name: node.name, locked: !!node.locked };
+        selectedFolder = fs.parent(node.path);
+        opts.open(node.path);
+        api.close();
+      } else {
+        selectedNode = { path: node.path, type: 'folder', name: node.name, locked: false };
+        selectedFolder = node.path;
+        if (openFolders.has(node.path)) openFolders.delete(node.path); else openFolders.add(node.path);
+        saveOpen();
+        render();
+        opts.onFolderSelect?.(node.path, node.files === 0);
+      }
     });
     const wrap = h('div', {}, btn);
     if (!isFile && openFolders.has(node.path)) wrap.append(h('div', { class: 'kids', role: 'group' }, node.children.map((c) => row(c, depth + 1))));
     return wrap;
+  }
+
+  async function deleteSelected() {
+    let target = selectedNode;
+    if (!target) {
+      const cur = opts.current();
+      if (cur && fs.exists(`${pid}/${cur}`)) {
+        target = { path: cur, type: 'file', name: cur.split('/').pop(), locked: L.isLocked(pid, cur) };
+      }
+    }
+    if (!target || !fs.exists(`${pid}/${target.path}`)) {
+      toast('Select a file or folder first.');
+      return;
+    }
+    const isFile = target.type === 'file';
+    const label = isFile ? docTitle(target.name) : target.name;
+    const ok = await confirmSheet(`Delete "${label}"?`, `${isFile && target.locked ? 'It is locked. ' : ''}It goes to the project's trash; you can restore it from there.`, { ok: 'Delete', danger: true });
+    if (!ok) return;
+    try {
+      await L.deleteNode(pid, target.path);
+      if (selectedFolder === target.path || selectedFolder.startsWith(target.path + '/')) selectedFolder = '';
+      selectedNode = null;
+      opts.deleted(target.path);
+      render();
+      toast('Moved to the trash.');
+    } catch (e) { toast(e.message, 'error'); }
   }
 
   function render() {
@@ -118,14 +233,34 @@ export function createBinder(opts) {
     }
   }
 
+  async function newFolder(parent) {
+    const name = await ask('New folder', { label: 'Name', ok: 'Create' });
+    if (name == null) return null;
+    try {
+      const rel = await L.createNode(pid, parent, 'folder', name);
+      if (parent) openFolders.add(parent);
+      openFolders.add(rel);
+      saveOpen();
+      selectedFolder = rel;
+      render();
+      opts.onFolderSelect?.(rel, true);
+      return rel;
+    } catch (e) { toast(e.message, 'error'); return null; }
+  }
+
   async function newItem(kind, parent) {
-    const name = await ask(kind === 'folder' ? 'New folder' : 'New document', { label: 'Name', ok: 'Create' });
+    if (kind === 'file' && opts.onQuickAction) {
+      opts.onQuickAction('document', parent);
+      return;
+    }
+    if (kind === 'folder') { await newFolder(parent); return; }
+    const name = await ask('New document', { label: 'Name', ok: 'Create' });
     if (name == null) return;
     try {
       const rel = await L.createNode(pid, parent, kind, name);
       if (parent) { openFolders.add(parent); saveOpen(); }
       render();
-      if (kind === 'file') { opts.open(rel); api.close(); }
+      opts.open(rel); api.close();
     } catch (e) { toast(e.message, 'error'); }
   }
 
@@ -137,7 +272,13 @@ export function createBinder(opts) {
       { label: 'Rename', icon: 'edit', run: async () => {
         const n = await ask('Rename', { value: isFile ? docTitle(node.name) : node.name, ok: 'Rename' });
         if (n == null) return;
-        try { const nr = await L.renameNode(pid, node.path, n); opts.renamed(node.path, nr); render(); } catch (e) { toast(e.message, 'error'); }
+        try {
+          const nr = await L.renameNode(pid, node.path, n);
+          if (selectedFolder === node.path) selectedFolder = nr;
+          else if (selectedFolder.startsWith(node.path + '/')) selectedFolder = nr + selectedFolder.slice(node.path.length);
+          opts.renamed(node.path, nr);
+          render();
+        } catch (e) { toast(e.message, 'error'); }
       } },
       { label: 'Duplicate', icon: 'doc', run: async () => {
         try {
@@ -158,7 +299,13 @@ export function createBinder(opts) {
       { label: 'Delete', icon: 'trash', danger: true, run: async () => {
         const ok = await confirmSheet(`Delete "${isFile ? docTitle(node.name) : node.name}"?`, `${isFile && node.locked ? 'It is locked. ' : ''}It goes to the project's trash; you can restore it from there.`, { ok: 'Delete', danger: true });
         if (!ok) return;
-        try { await L.deleteNode(pid, node.path); opts.deleted(node.path); render(); toast('Moved to the trash.'); } catch (e) { toast(e.message, 'error'); }
+        try {
+          await L.deleteNode(pid, node.path);
+          if (selectedFolder === node.path || selectedFolder.startsWith(node.path + '/')) selectedFolder = '';
+          opts.deleted(node.path);
+          render();
+          toast('Moved to the trash.');
+        } catch (e) { toast(e.message, 'error'); }
       } },
     ]);
   }
@@ -208,12 +355,12 @@ export function createBinder(opts) {
   function showTrash() {
     const items = L.trashList(pid);
     const s = sheet({
-      title: 'Trash',
+      title: 'Recycle bin',
       body: items.length ? h('div', { class: 'list' }, items.map((t) => h('button', { type: 'button', class: 'item', onclick: async () => {
         s.close('done');
         try { const rel = await L.trashRestore(pid, t.id); render(); toast(`Restored as "${docTitle(rel.split('/').pop())}".`); } catch (e) { toast(e.message, 'error'); }
       } }, h('div', { class: 't' }, h('b', {}, docTitle(t.path.split('/').pop())), h('span', {}, `${t.path} · deleted ${t.deleted.slice(0, 16).replace('T', ' ')}`)), h('span', { class: 'tag' }, 'Restore'))))
-        : h('p', { class: 'muted' }, 'The trash is empty.'),
+        : h('p', { class: 'muted' }, 'The recycle bin is empty.'),
     });
   }
 
@@ -222,6 +369,15 @@ export function createBinder(opts) {
   const W = () => el.getBoundingClientRect().width || 320;
   const api = {
     el, shade, refresh: render, isOpen: () => isOpen,
+    selectedFolder: () => (selectedFolder && fs.isFolder(`${pid}/${selectedFolder}`) ? selectedFolder : ''),
+    selectFolder(path) {
+      selectedFolder = path || '';
+      selectedNode = selectedFolder ? { path: selectedFolder, type: 'folder', name: selectedFolder.split('/').pop(), locked: false } : null;
+      if (selectedFolder) { openFolders.add(selectedFolder); saveOpen(); }
+      render();
+    },
+    newFolder,
+    showTrash,
     open() {
       if (isOpen) return;
       render();
@@ -241,6 +397,7 @@ export function createBinder(opts) {
     },
     close() {
       closeAddPop();
+      closeImpPop();
       if (!isOpen) return;
       isOpen = false;
       el.classList.remove('open'); shade.classList.remove('open'); el.setAttribute('aria-hidden', 'true');

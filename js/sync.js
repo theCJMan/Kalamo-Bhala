@@ -186,7 +186,17 @@ async function syncOnce(opts) {
     if (stale()) return;
     const top = await P.children(root.id);
     if (stale()) return;
-    const projects = top.filter((f) => f.folder && !f.name.startsWith('.'));
+    // Order projects newest-first (most recently worked on first) and immediately save project names
+    const projects = top
+      .filter((f) => f.folder && !f.name.startsWith('.'))
+      .sort((a, b) => String(b.mtime || '').localeCompare(String(a.mtime || '')));
+    const localNow = fs.list('').filter((e) => e.kind === 'folder' && !e.name.startsWith('.')).map((e) => e.name);
+    const earlyRemote = projects.filter((p) => !localNow.includes(p.name)).map((p) => ({ id: p.name, title: p.name, created: p.mtime || '' }));
+    await fs.kvSet('remote_projects', earlyRemote);
+    // On a fresh phone connecting to an existing cloud library, auto-prioritize the most recently worked-on project
+    if (!localNow.length && projects.length && !fs.kvGet('deep', []).length) {
+      await fs.kvSet('deep', [projects[0].name]);
+    }
     const kalamo = top.find((f) => f.folder && f.name === '.kalamo');
     // Load local & remote content-hash lineage before reconciling files
     const localLin = fs.kvGet('sync_lineage', {}) || {};
@@ -227,7 +237,7 @@ async function syncOnce(opts) {
         delete status.projects[p.name];
         emit();
         projectDone(p.name);
-      } else remoteOnly.push({ id: p.name, title: p.name, created: '' });
+      } else remoteOnly.push({ id: p.name, title: p.name, created: p.mtime || '' });
     }
     const deep = new Set(fs.kvGet('deep', []));
     for (const name of local) {

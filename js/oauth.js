@@ -4,10 +4,15 @@
 import { CONFIG } from './config.js';
 import { setKey } from './settings.js';
 import { makePkcePair } from './pkce_oauth.js';
+import { preserveTestAuthForRedirect } from './auth_gate.js';
 
 export async function startSignIn(returnTo) {
   const { verifier, challenge, state } = await makePkcePair();
-  sessionStorage.setItem('kalamo.oauth', JSON.stringify({ verifier, state, returnTo: returnTo || '', at: Date.now() }));
+  // Use localStorage (15-min TTL, cleared on return) so Android PWA ↔ Custom Tab redirect never loses PKCE state
+  const payload = JSON.stringify({ verifier, state, returnTo: returnTo || '', at: Date.now() });
+  try { localStorage.setItem('kalamo.oauth', payload); } catch (e) { /* ignore */ }
+  try { sessionStorage.setItem('kalamo.oauth', payload); } catch (e) { /* ignore */ }
+  preserveTestAuthForRedirect();
   // OpenRouter adds "?code=…" to the callback, so the callback itself carries no query
   const q = new URLSearchParams({ callback_url: CONFIG.APP_URL, code_challenge: challenge, code_challenge_method: 'S256', state });
   location.href = `${CONFIG.OPENROUTER_AUTH}?${q}`;
@@ -19,10 +24,11 @@ export async function finishSignIn() {
   const code = u.searchParams.get('code');
   const state = u.searchParams.get('state');
   let saved = null;
-  try { saved = JSON.parse(sessionStorage.getItem('kalamo.oauth') || 'null'); } catch (e) { saved = null; }
+  try { saved = JSON.parse(localStorage.getItem('kalamo.oauth') || sessionStorage.getItem('kalamo.oauth') || 'null'); } catch (e) { saved = null; }
   if (!saved && !code) return null;
   if (!code && !u.searchParams.has('error')) return null;   // a sign-in that was started but never came back
-  sessionStorage.removeItem('kalamo.oauth');
+  try { localStorage.removeItem('kalamo.oauth'); } catch (e) { /* ignore */ }
+  try { sessionStorage.removeItem('kalamo.oauth'); } catch (e) { /* ignore */ }
   history.replaceState(null, '', CONFIG.APP_URL + (saved?.returnTo || ''));
   const returnTo = saved?.returnTo || '';
   // the state is checked when OpenRouter sends it back (the code alone is useless without this tab's secret)

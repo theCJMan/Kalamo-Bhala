@@ -16,7 +16,8 @@ import { provider } from './storage.js';
 import { openChat, closeChat, putInDocument, pictureStyleSheet } from './chat.js';
 import { openCamera, pickImages } from './camera.js';
 import { savePicture, shrinkPhoto, stampStem, linkFrom } from './pictures.js';
-import { startImport, onImported } from './imports.js';
+import { startImport, onImported, importQuickCameraPhotos } from './imports.js';
+import { sortedQuickActions, recordQuickAction, nextNumberedName, extractFirstThreeWords, countPlainTextWords } from './quick_actions.js';
 import { openGallery, closeGallery } from './gallery.js';
 import { startJob, JOBS } from './textjobs.js';
 import { openShare } from './share.js';
@@ -44,7 +45,7 @@ export function mountWrite(root, pid) {
   if (!fs.isFolder(pid) || !fs.exists(pid)) { toast('That project is not on this phone.', 'error'); go('#/'); return; }
   const lastKey = `last_doc:${pid}`;
   fs.kvSet('last_project', pid);   // Settings → Start with: the project open last time
-  const S = { rel: null, savedText: '', saving: null, typingTimer: null, locked: false, lockBusy: false };
+  const S = { rel: null, savedText: '', saving: null, typingTimer: null, locked: false, lockBusy: false, autoName: false, emptyFolder: '' };
   const lockedNote = () => toast(L.LOCKED_MESSAGE);
   /** true (and says so) when the open document is locked: nothing may go into it. */
   const blocked = () => { if (!S.locked) return false; lockedNote(); return true; };
@@ -52,9 +53,17 @@ export function mountWrite(root, pid) {
   // ---------- layout ----------
   const title = h('h1', {}, '');
   const chip = syncChip();
+  const docNameInput = h('input', {
+    type: 'text',
+    class: 'doc-name-input hidden',
+    placeholder: 'Doc name',
+    'aria-label': 'Document name',
+    maxlength: '80',
+  });
   const host = h('div', { class: 'page-host', style: { flex: '1', display: 'flex', flexDirection: 'column', position: 'relative' } });
-  const noDoc = h('div', { class: 'no-doc hidden' }, h('p', {}, 'This project has no documents yet.'),
-    h('button', { type: 'button', class: 'btn primary', onclick: () => newDoc() }, icon('plus'), 'New document'));
+  const noDocMsg = h('p', { class: 'no-doc-msg' }, 'This project has no documents yet.');
+  const noDocBtns = h('div', { class: 'no-doc-actions' });
+  const noDoc = h('div', { class: 'no-doc hidden' }, noDocMsg, noDocBtns);
   const words = h('div', { class: 'wordcount', 'aria-live': 'off' });
   const findSlot = h('div', { class: 'find-slot' });
   const headerBar = h('header', { class: 'bar' },
@@ -64,7 +73,7 @@ export function mountWrite(root, pid) {
   const screen = h('div', { class: 'screen write' },
     headerBar,
     findSlot,
-    h('main', { class: 'page' }, host, noDoc),
+    h('main', { class: 'page' }, docNameInput, host, noDoc),
     words);
   root.replaceChildren(screen);
 
@@ -102,22 +111,70 @@ export function mountWrite(root, pid) {
   const onBodyScroll = () => document.body.classList.remove('typing');
   addEventListener('scroll', onBodyScroll, { passive: true });
 
-  // ---------- saving ----------
-  const save = async () => {
+  // ---------- saving & inline Doc name ----------
+  async function renameCurrentDoc(rawName, { keepAuto = false } = {}) {
+    if (!S.rel || S.locked) return;
+    const clean = String(rawName || '').trim();
+    if (!clean) return;
+    const curStem = docTitle(S.rel.split('/').pop());
+    if (clean === curStem) { if (!keepAuto) S.autoName = false; return; }
+    const parent = fs.parent(S.rel);
+    const dir = parent ? `${pid}/${parent}/` : `${pid}/`;
+    let target = clean;
+    for (let n = 2; fs.exists(`${dir}${target}.md`) && `${parent ? parent + '/' : ''}${target}.md` !== S.rel; n++) {
+      target = `${clean} (${n})`;
+    }
+    try {
+      const nr = await L.renameNode(pid, S.rel, target);
+      S.rel = nr;
+      S.autoName = !!keepAuto;
+      const shown = docTitle(nr.split('/').pop());
+      title.textContent = shown;
+      if (!keepAuto) docNameInput.value = shown;
+      fs.kvSet(lastKey, nr);
+      lock.refreshLock(false);
+      if (binder.isOpen()) binder.refresh();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function maybeAutoName(md, force = false) {
+    if (!S.autoName || !S.rel || S.locked || docNameInput.value.trim()) return;
+    const wc = countPlainTextWords(md);
+    if (wc === 0) return; // keep 0001, 0002... when there is no text (e.g. images only)
+    const candidate = extractFirstThreeWords(md);
+    if (candidate) await renameCurrentDoc(candidate, { keepAuto: wc < 3 && !force });
+  }
+
+  docNameInput.addEventListener('blur', () => {
+    const v = docNameInput.value.trim();
+    if (v) renameCurrentDoc(v);
+  });
+  docNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const v = docNameInput.value.trim();
+      if (v) renameCurrentDoc(v);
+      ed.focus();
+    }
+  });
+
+  const save = async (forceAutoName = false) => {
     if (!S.rel || S.locked) return;
     const md = ed.getMarkdown();
-    if (md === S.savedText) return;
-    try {
-      await L.saveDoc(pid, S.rel, md);
-      S.savedText = md;
-      setPriority(pid, S.rel);
-      requestSync();
-      saveVersion(pid, S.rel, 'auto', '', { minGap: AUTO_GAP }).catch(() => {});
-    } catch (e) { toast(`Not saved: ${e.message}`, 'error'); }
+    if (md !== S.savedText) {
+      try {
+        await L.saveDoc(pid, S.rel, md);
+        S.savedText = md;
+        setPriority(pid, S.rel);
+        requestSync();
+        saveVersion(pid, S.rel, 'auto', '', { minGap: AUTO_GAP }).catch(() => {});
+      } catch (e) { toast(`Not saved: ${e.message}`, 'error'); return; }
+    }
+    await maybeAutoName(md, forceAutoName);
   };
-  const saveSoon = debounce(() => { S.saving = save(); }, 700);
+  const saveSoon = debounce(() => { S.saving = save(false); }, 700);
   function scheduleSave() { saveSoon(); }
-  async function flush() { saveSoon.flush(); if (S.saving) await S.saving; await save(); }
+  async function flush() { saveSoon.flush(); if (S.saving) await S.saving; await save(true); }
 
   // ---------- Prose Dictation (🎙 in header + ⋮ menu) ----------
   let dictSession = null;
@@ -148,17 +205,39 @@ export function mountWrite(root, pid) {
   // ---------- Document Lock ----------
   const lock = createLockController({
     pid, S, ed, pm, screen, flush,
-    onLock: () => { if (isDictating()) stopProseDictation(); syncMicBtn(); if (bars) { bars.hideSelbar(); bars.hideSlash(); } },
+    onLock: () => { docNameInput.readOnly = !!S.locked; if (isDictating()) stopProseDictation(); syncMicBtn(); if (bars) { bars.hideSelbar(); bars.hideSlash(); } },
   });
   headerBar.append(micBtn, lock.lockBtn, moreBtn);
 
-  function openDoc(rel) {
-    if (S.rel) { saveSoon.flush(); const was = S.rel; Promise.resolve(S.saving).then(() => (rel !== was ? saveVersion(pid, was, 'switch') : null)).catch(() => {}); }
+  function paintNoDoc() {
+    const folder = S.emptyFolder && fs.isFolder(`${pid}/${S.emptyFolder}`) ? S.emptyFolder : '';
+    noDocMsg.textContent = folder ? `"${folder.split('/').pop()}" is empty.` : 'This project has no documents yet.';
+    noDocBtns.replaceChildren(...sortedQuickActions().map((act) => h('button', {
+      type: 'button',
+      class: 'btn no-doc-btn',
+      onclick: () => {
+        recordQuickAction(act.id);
+        runQuickAction(act.id, folder);
+      },
+    }, icon(act.icon), h('span', {}, act.label))));
+  }
+
+  function openDoc(rel, { isNew = false, emptyFolder = '' } = {}) {
+    if (S.rel) {
+      saveSoon.flush();
+      const was = S.rel;
+      Promise.resolve(S.saving)
+        .then(() => save(true))
+        .then(() => (rel !== was ? saveVersion(pid, was, 'switch') : null))
+        .catch(() => {});
+    }
     if (bars) { bars.hideSelbar(); bars.hidePicbar(); bars.hideSlash(); }
     const text = rel ? L.readDoc(pid, rel) : null;
     if (rel && text == null) { rel = null; }
     S.rel = rel;
     S.savedText = text || '';
+    S.autoName = !!(rel && isNew);
+    S.emptyFolder = rel ? '' : (emptyFolder || '');
     for (const u of pictureUrls.values()) URL.revokeObjectURL(u);
     pictureUrls.clear();
     ed.setMarkdown(text || '');
@@ -168,17 +247,77 @@ export function mountWrite(root, pid) {
     lock.lockBtn.classList.toggle('hidden', !rel);
     if (isDictating()) stopProseDictation();
     syncMicBtn();
-    title.textContent = rel ? docTitle(rel.split('/').pop()) : L.tree(pid).title;
+    const shownTitle = rel ? (isNew ? 'Doc name' : docTitle(rel.split('/').pop())) : (S.emptyFolder ? S.emptyFolder.split('/').pop() : L.tree(pid).title);
+    title.textContent = shownTitle;
+    docNameInput.classList.toggle('hidden', !rel);
+    docNameInput.value = rel ? (isNew ? '' : docTitle(rel.split('/').pop())) : '';
+    docNameInput.readOnly = !!S.locked;
     host.classList.toggle('hidden', !rel);
-    noDoc.classList.toggle('hidden', !!rel || L.docsInOrder(pid).length > 0);
+    const showEmpty = !rel && (!!S.emptyFolder || L.docsInOrder(pid).length === 0);
+    noDoc.classList.toggle('hidden', !showEmpty);
+    if (showEmpty) paintNoDoc();
     if (rel) fs.kvSet(lastKey, rel);
     updateWords();
     window.scrollTo(0, 0);
   }
+
+  async function createQuickDoc(parent = '', { dictate = false } = {}) {
+    const dir = parent && fs.isFolder(`${pid}/${parent}`) ? parent : '';
+    const numStem = nextNumberedName(pid, dir);
+    try {
+      const rel = await L.createNode(pid, dir, 'file', numStem, '');
+      binder.selectFolder(dir);
+      binder.close();
+      openDoc(rel, { isNew: true });
+      setTimeout(() => {
+        ed.focus();
+        if (dictate) toggleDictation();
+      }, 60);
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+  async function runQuickAction(actionId, targetFolder = '') {
+    const dir = targetFolder && fs.isFolder(`${pid}/${targetFolder}`) ? targetFolder : '';
+    if (actionId === 'document') {
+      await createQuickDoc(dir, { dictate: false });
+    } else if (actionId === 'dictate') {
+      await createQuickDoc(dir, { dictate: true });
+    } else if (actionId === 'camera') {
+      binder.close();
+      await importQuickCameraPhotos(pid, dir, {
+        onCreated: (rel) => {
+          binder.selectFolder(dir);
+          openDoc(rel, { isNew: false });
+          if (binder.isOpen()) binder.refresh();
+        },
+        onUpdated: (oldRel, newRel, md) => {
+          if (S.rel === oldRel || S.rel === newRel) {
+            S.rel = newRel;
+            S.savedText = md;
+            ed.setMarkdown(md);
+            const shown = docTitle(newRel.split('/').pop());
+            title.textContent = shown;
+            docNameInput.value = shown;
+            fs.kvSet(lastKey, newRel);
+            updateWords();
+          }
+          if (binder.isOpen()) binder.refresh();
+        },
+      });
+    } else if (actionId === 'folder') {
+      const created = await binder.newFolder(dir);
+      if (created) {
+        binder.close();
+        openDoc(null, { emptyFolder: created });
+      }
+    } else if (actionId === 'import') {
+      binder.close();
+      startImport(pid, dir);
+    }
+  }
+
   async function newDoc() {
-    const name = await ask('New document', { label: 'Name', ok: 'Create' });
-    if (name == null) return;
-    try { openDoc(await L.createNode(pid, '', 'file', name)); setTimeout(() => ed.focus(), 50); } catch (e) { toast(e.message, 'error'); }
+    await createQuickDoc(binder.selectedFolder(), { dictate: false });
   }
 
   // a document changed on Drive while open: show Drive's version when nothing here is waiting to be saved
@@ -195,11 +334,21 @@ export function mountWrite(root, pid) {
   const binder = createBinder({
     pid, current: () => S.rel, open: (rel) => openDoc(rel),
     renamed: (o, n) => {
-      if (S.rel === o) { S.rel = n; title.textContent = docTitle(n.split('/').pop()); fs.kvSet(lastKey, n); } else if (S.rel && S.rel.startsWith(o + '/')) { S.rel = n + S.rel.slice(o.length); fs.kvSet(lastKey, S.rel); }
+      if (S.rel === o) { S.rel = n; const shown = docTitle(n.split('/').pop()); title.textContent = shown; docNameInput.value = shown; S.autoName = false; fs.kvSet(lastKey, n); }
+      else if (S.rel && S.rel.startsWith(o + '/')) { S.rel = n + S.rel.slice(o.length); fs.kvSet(lastKey, S.rel); }
       lock.refreshLock(false);
     },
     deleted: (rel) => { if (S.rel && (S.rel === rel || S.rel.startsWith(rel + '/'))) { S.rel = null; openDoc(L.docsInOrder(pid)[0] || null); } },
     onOpen: () => { if (bars) { bars.hideSelbar(); bars.hidePicbar(); bars.hideSlash(); } flush(); },
+    onFolderSelect: (folderPath, isEmpty) => {
+      if (isEmpty) {
+        openDoc(null, { emptyFolder: folderPath });
+      } else if (!S.rel) {
+        S.emptyFolder = '';
+        paintNoDoc();
+      }
+    },
+    onQuickAction: (actionId, targetFolder) => runQuickAction(actionId, targetFolder),
     pictures: () => showPictures(),
     job: (cmd, preset) => startJob(cmd, ctx(), { preset }),
     share: (item) => openShare({ pid, item, beforeSend: flush }),
@@ -451,6 +600,7 @@ export function mountWrite(root, pid) {
       { label: 'All pictures', icon: 'image', run: () => showPictures() },
       { label: 'Picture style', icon: 'image', run: () => pictureStyleSheet(pid) },
       { label: 'All projects', icon: 'book', run: async () => { await flush(); go('#/'); } },
+      { label: 'Recycle bin', icon: 'trash', run: () => binder.showTrash() },
       { label: 'Settings', icon: 'gear', run: async () => { await flush(); go('#/settings'); } },
     ]);
   }
@@ -458,11 +608,33 @@ export function mountWrite(root, pid) {
   // ---------- start ----------
   const pages = initPages(ed, words);
   ai.loadLibrary().catch(() => {});
+  let autoDictateRel = null;
+  try {
+    const raw = sessionStorage.getItem('kalamo.autostart_dictate');
+    if (raw) {
+      sessionStorage.removeItem('kalamo.autostart_dictate');
+      const d = JSON.parse(raw);
+      if (d && d.pid === pid && d.rel && Date.now() - (d.at || 0) < 60000) autoDictateRel = d.rel;
+    }
+  } catch (e) { /* ignore */ }
   const last = fs.kvGet(lastKey);
-  const first = last && L.readDoc(pid, last) != null ? last : L.docsInOrder(pid)[0] || null;
-  openDoc(first);
+  const first = autoDictateRel && L.readDoc(pid, autoDictateRel) != null
+    ? autoDictateRel
+    : (last && L.readDoc(pid, last) != null ? last : L.docsInOrder(pid)[0] || null);
+  openDoc(first, { isNew: !!autoDictateRel });
+  if (autoDictateRel) {
+    setTimeout(() => { ed.focus(); toggleDictation(); }, 150);
+  }
 
-  const offImported = onImported((ipid) => { if (ipid === pid && binder.isOpen()) binder.refresh(); });
+  const offImported = onImported((ipid, rel) => {
+    if (ipid !== pid) return;
+    if (binder.isOpen()) binder.refresh();
+    // When a single imported document finishes while the user is in the binder, open it directly
+    if (rel && /\.(md|txt)$/i.test(rel) && L.readDoc(pid, rel) != null && binder.isOpen()) {
+      openDoc(rel);
+      binder.close();
+    }
+  });
   const onHide = () => { if (document.visibilityState === 'hidden') flush(); };
   document.addEventListener('visibilitychange', onHide);
 

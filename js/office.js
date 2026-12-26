@@ -3,6 +3,7 @@
 // file comes out as the same Markdown on both. They are ZIP files of XML: the ZIP is read with the browser's own
 // unzip (DecompressionStream) and the XML with DOMParser. Nothing is fetched and nothing runs.
 import { token, tokensToMarkdown } from './footnotes.js';
+import { M, ommlToLatex } from './omml.js';
 
 // ---------- ZIP ----------
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
@@ -77,17 +78,20 @@ export function escLineStart(line) {
   if (SCENE_BREAKS.has(line.trim())) return '* * *';
   return line.replace(/^(\s*)(#{1,6}\s|>|[-+*]\s|\d+[.)]\s)/, (m, a, b) => a + '\\' + b);
 }
-/** [[text, bold, italic, strike]] -> Markdown, merging neighbours with the same marks, spaces kept outside the marks. */
+/** [[text, bold, italic, strike[, raw]]] -> Markdown, merging neighbours with the same marks, spaces kept outside.
+ *  When raw=true (e.g. inline LaTeX `$...$`), text is emitted verbatim without escaping backslashes or underscores. */
 export function runsToMd(runs) {
   const merged = [];
-  for (const [t, b, i, s] of runs) {
+  for (const item of runs) {
+    const [t, b, i, s, raw = false] = item;
     if (!t) continue;
     const last = merged[merged.length - 1];
-    if (last && last[1] === b && last[2] === i && last[3] === s) last[0] += t;
-    else merged.push([t, b, i, s]);
+    if (!raw && last && !last[4] && last[1] === b && last[2] === i && last[3] === s) last[0] += t;
+    else merged.push([t, b, i, s, !!raw]);
   }
   const out = [];
-  for (const [t, b, i, s] of merged) {
+  for (const [t, b, i, s, raw] of merged) {
+    if (raw) { out.push(t); continue; }
     const [, lead, core0, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(t);
     if (!core0) { out.push(t); continue; }
     let core = esc(core0);
@@ -106,13 +110,30 @@ export function tableMd(rows0) {
   const line = (r) => '| ' + r.map((c) => c.replace(/\n/g, ' ').trim() || ' ').join(' | ') + ' |';
   return [line(full[0]), '| ' + Array(n).fill('---').join(' | ') + ' |', ...full.slice(1).map(line)].join('\n');
 }
-/** Blocks -> Markdown; the items of one list stay together. */
+/** Blocks -> Markdown; the items of one list stay together and ordered items number 1, 2, 3... */
 export function joinBlocks(blocks) {
   const out = [];
-  for (const b of blocks) {
-    const item = /^\s*(- |1\. )/.test(b);
-    if (out.length && item && out[out.length - 1][1]) out[out.length - 1][0] += '\n' + b;
-    else out.push([b, item]);
+  const counters = new Map();
+  for (let b of blocks) {
+    const m = /^(\s*)(- |1\. )([\s\S]*)$/.exec(b);
+    const item = !!m;
+    if (item) {
+      const [, indent, marker, rest] = m;
+      const lvl = indent.length;
+      if (marker === '1. ') {
+        for (const k of [...counters.keys()]) if (k > lvl) counters.delete(k);
+        const n = (counters.get(lvl) || 0) + 1;
+        counters.set(lvl, n);
+        b = `${indent}${n}. ${rest}`;
+      } else {
+        for (const k of [...counters.keys()]) if (k >= lvl) counters.delete(k);
+      }
+      if (out.length && out[out.length - 1][1]) out[out.length - 1][0] += '\n' + b;
+      else out.push([b, true]);
+    } else {
+      counters.clear();
+      out.push([b, false]);
+    }
   }
   return out.map(([b]) => b).join('\n\n').trim() + '\n';
 }
@@ -199,21 +220,48 @@ export async function docxToMd(buf, pics) {
   async function paraRuns(p) {
     const runs = [];
     let extra = '';
-    for (const r of all(p, W, 'r')) {
-      const rp = child(r, W, 'rPr');
-      const b = !!rp && on(rp, 'b'), i = !!rp && on(rp, 'i'), s = !!rp && (on(rp, 'strike') || on(rp, 'dstrike'));
-      for (const c of r.children) {
-        if (c.namespaceURI !== W) continue;
-        if (c.localName === 't') runs.push([c.textContent || '', b, i, s]);
-        else if (c.localName === 'tab') runs.push([' ', b, i, s]);
-        else if (c.localName === 'br' && c.getAttributeNS(W, 'type') !== 'page') runs.push([' ', b, i, s]);
-        else if (c.localName === 'footnoteReference' || c.localName === 'endnoteReference') {   // B25: a note's mark
-          runs.push([token((c.localName === 'footnoteReference' ? 'fn' : 'en') + (c.getAttributeNS(W, 'id') || '')), false, false, false]);
+    async function walk(node) {
+      for (const el of node.children || []) {
+        if (el.namespaceURI === W && el.localName === 'r') {
+          const rp = child(el, W, 'rPr');
+          const b = !!rp && on(rp, 'b'), i = !!rp && on(rp, 'i'), s = !!rp && (on(rp, 'strike') || on(rp, 'dstrike'));
+          for (const c of el.children) {
+            if (c.namespaceURI !== W) continue;
+            if (c.localName === 't') runs.push([c.textContent || '', b, i, s]);
+            else if (c.localName === 'tab') runs.push([' ', b, i, s]);
+            else if (c.localName === 'br' && c.getAttributeNS(W, 'type') !== 'page') runs.push([' ', b, i, s]);
+            else if (c.localName === 'footnoteReference' || c.localName === 'endnoteReference') {   // B25: a note's mark
+              runs.push([token((c.localName === 'footnoteReference' ? 'fn' : 'en') + (c.getAttributeNS(W, 'id') || '')), false, false, false]);
+            }
+          }
+          extra += await picture(el);
+        } else if (el.namespaceURI === M && (el.localName === 'oMath' || el.localName === 'oMathPara')) {
+          const tex = ommlToLatex(el);
+          if (tex) runs.push([` $${tex}$ `, false, false, false, true]);
+        } else if (el.namespaceURI === W && ['hyperlink', 'ins', 'smartTag', 'sdt', 'sdtContent'].includes(el.localName)) {
+          await walk(el);
         }
       }
-      extra += await picture(r);
     }
+    await walk(p);
     return [runs, extra];
+  }
+  function standaloneMathPara(p) {
+    const maths = [];
+    for (const el of p.children || []) {
+      if (el.namespaceURI === W && el.localName === 'pPr') continue;
+      if (el.namespaceURI === M && el.localName === 'oMathPara') {
+        const tex = ommlToLatex(el);
+        if (tex) maths.push(tex);
+      } else if (el.namespaceURI === W && el.localName === 'r') {
+        let txt = '';
+        for (const c of el.children || []) if (c.namespaceURI === W && c.localName === 't') txt += c.textContent || '';
+        if (txt.trim()) return null;
+      } else {
+        return null;
+      }
+    }
+    return maths.length ? maths.join(' \\\\ ') : null;
   }
   const isTitle = (p) => {
     const ps = child(p, W, 'pPr', 'pStyle');
@@ -239,11 +287,16 @@ export async function docxToMd(buf, pics) {
     if (el.namespaceURI !== W) continue;
     if (el.localName === 'tbl') {
       const rows = [];
-      for (const tr of all(el, W, 'tr')) {
+      for (const tr of kids(el, W, 'tr')) {
         const row = [];
         for (const tc of kids(tr, W, 'tc')) {
           const runs = [];
-          for (const p of all(tc, W, 'p')) runs.push(...(await paraRuns(p))[0], [' ', false, false, false]);
+          for (const p of kids(tc, W, 'p')) {
+            const [pr, px] = await paraRuns(p);
+            runs.push(...pr);
+            if (px.trim()) runs.push([' ' + px.trim() + ' ', false, false, false, true]);
+            runs.push([' ', false, false, false]);
+          }
           row.push(runsToMd(runs));
         }
         rows.push(row);
@@ -253,6 +306,8 @@ export async function docxToMd(buf, pics) {
       continue;
     }
     if (el.localName !== 'p') continue;
+    const displayMath = standaloneMathPara(el);
+    if (displayMath) { blocks.push(`$$\n${displayMath}\n$$`); continue; }
     const [runs, pc] = await paraRuns(el);
     const text = runsToMd(runs);
     const lvl = headingLevel(el);

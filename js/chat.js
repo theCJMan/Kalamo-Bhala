@@ -243,7 +243,7 @@ export async function openChat(ctx, opts = {}) {
     }
     return h('article', { class: `chat-msg ${m.role}` },
       h('div', { class: 'chat-meta' }, m.role === 'user' ? 'Me' : `${m.model || 'AI'}${m.cost != null ? ' · ' + ai.money(m.cost) : ''}${m.stopped ? ' · stopped' : ''}`),
-      m.role === 'assistant' && m.waiting ? h('div', { class: 'chat-body muted' }, m.content || 'Writing…') : bodyOf(m),
+      m.role === 'assistant' && m.waiting ? h('div', { class: 'chat-body muted chat-waiting-row' }, h('span', { class: 'ra-spin', 'aria-hidden': 'true' }), h('span', {}, m.content || 'Writing…')) : bodyOf(m),
       m.refs && m.refs.length ? h('div', { class: 'chat-refs', 'aria-label': 'Referenced' }, m.refs.map((r) => h('span', { class: 'chat-ref' }, r.label))) : null,
       m.role === 'user' && m.found ? foundView(m.found) : null,
       m.role === 'assistant' && !m.waiting && m.content ? h('div', { class: 'chat-actions' },

@@ -104,7 +104,7 @@ const FIELDS = 'id,name,mimeType,md5Checksum,modifiedTime,size,parents,trashed';
 /** A Drive file as the sync sees it (storage.js). */
 const item = (f) => f && ({ id: f.id, name: f.name, folder: f.mimeType === FOLDER,
   skip: f.mimeType !== FOLDER && String(f.mimeType || '').startsWith('application/vnd.google-apps'),   // Google Docs, Sheets...
-  hash: f.md5Checksum || '', size: f.size, mime: f.mimeType || '' });
+  hash: f.md5Checksum || '', size: f.size, mime: f.mimeType || '', mtime: f.modifiedTime || '' });
 const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
 /** Children of a folder (not in Drive's bin). */

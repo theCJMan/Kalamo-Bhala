@@ -128,7 +128,7 @@ function parentOf(hash) {
     if (parts[1]) return '#/settings';
     return settingsBack;
   }
-  if (parts[0] === 'setup') return { storage: '#/setup/welcome', ai: '#/setup/storage' }[parts[1]] || null;
+  if (parts[0] === 'setup') return { storage: '#/setup/welcome', ai: '#/setup/storage', purpose: '#/setup/ai' }[parts[1]] || null;
   if (parts[0] === 'write') return '#/';
   return null;
 }

@@ -1,6 +1,6 @@
-// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 1.13.41.
+// Kalamo Bhala mobile: keeps the app on the phone so it opens without internet. Version 1.13.65.
 // The writing itself is never here (it is in IndexedDB); this only caches the app's own files.
-const CACHE = 'kalamo-mobile-1.13.41';
+const CACHE = 'kalamo-mobile-1.13.65';
 const FILES = [
  "./",
  "ai-data.json",
@@ -12,6 +12,7 @@ const FILES = [
  "index.html",
  "js/ai.js",
  "js/ai_common.js",
+ "js/auth_gate.js",
  "js/binder.js",
  "js/camera.js",
  "js/chat.js",
@@ -50,6 +51,7 @@ const FILES = [
  "js/oauth.js",
  "js/office.js",
  "js/olddoc.js",
+ "js/omml.js",
  "js/onedrive.js",
  "js/pages.js",
  "js/palette_math.js",
@@ -62,6 +64,7 @@ const FILES = [
  "js/pkce_oauth.js",
  "js/print.js",
  "js/projects.js",
+ "js/quick_actions.js",
  "js/readaloud.js",
  "js/runner.js",
  "js/scibuttons.js",
@@ -71,6 +74,7 @@ const FILES = [
  "js/settings.js",
  "js/settingsui.js",
  "js/setup.js",
+ "js/setup_onboard.js",
  "js/share.js",
  "js/speech_text.js",
  "js/spoken_punct.js",
@@ -387,12 +391,12 @@ function repair() {
 self.addEventListener('message', (e) => {
   if (!e.data) return;
   if (e.data.type === 'SKIP_WAITING') self.skipWaiting();
-  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '1.13.41', id: e.data.id, ...r })));
+  if (e.data.type === 'REPAIR') e.waitUntil(repair().then((r) => e.source && e.source.postMessage({ type: 'REPAIRED', version: '1.13.65', id: e.data.id, ...r })));
 });
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;     // OpenRouter, Google: always live
-  if (u.pathname.endsWith('/version.json')) return;                            // the update check: always live
+  if (u.pathname.endsWith('/version.json') || u.pathname.endsWith('/allowlist.txt')) return;  // always live
   if (u.pathname.includes('/vendor/excalidraw/')) {                             // the drawing tool: kept once it came
     e.respondWith(caches.open(DRAW_CACHE).then(async (c) => {
       const hit = await c.match(e.request, { ignoreSearch: true });
